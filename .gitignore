@@ -1,0 +1,9 @@
+.streamlit/secrets.toml
+donnees_cabinet.xlsx
+sauvegardes/
+DOCUMENTS/
+PHOTO_CHANTIER/
+PHOTOS_EQUIPE/
+*.lock
+__pycache__/
+.venv/
