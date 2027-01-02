@@ -9,9 +9,11 @@ pip install -r requirements.txt pyinstaller || goto :erreur
 pyinstaller --noconfirm --clean --name PILOT-CABINET --icon icone.ico --console ^
   --add-data "app.py;." ^
   --collect-all streamlit --collect-all plotly --collect-all altair --collect-all fpdf --collect-all gspread ^
+  --collect-all sklearn --collect-all scipy --collect-all docx --collect-all qrcode ^
   --collect-submodules google --copy-metadata streamlit --copy-metadata fpdf2 --copy-metadata gspread ^
   --hidden-import openpyxl --hidden-import PIL ^
   lanceur.py || goto :erreur
+"dist\PILOT-CABINET\PILOT-CABINET.exe" --autotest || goto :erreur
 if exist "%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe" (
   "%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe" installateur.iss || goto :erreur
   echo.

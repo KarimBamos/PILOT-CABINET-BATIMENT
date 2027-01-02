@@ -6,3 +6,7 @@ openpyxl
 fpdf2
 pillow
 gspread
+scikit-learn
+scipy
+python-docx
+qrcode

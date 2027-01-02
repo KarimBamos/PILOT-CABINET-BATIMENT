@@ -53,7 +53,34 @@ def ouvrir_quand_pret(port: int) -> None:
         time.sleep(0.5)
 
 
+def autotest() -> int:
+    """Verifie que toutes les bibliotheques utilisees par l'outil sont bien embarquees (utilise a la construction)."""
+    import numpy as np
+    import pandas as pd
+    import plotly.graph_objects as go
+    import openpyxl
+    import fpdf
+    import gspread
+    import docx
+    import qrcode
+    from PIL import Image
+    from sklearn.compose import ColumnTransformer
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.model_selection import StratifiedKFold, cross_val_score
+    from sklearn.pipeline import make_pipeline
+    from sklearn.preprocessing import OneHotEncoder, StandardScaler
+    X = pd.DataFrame({"a": np.arange(40.0), "b": ["x", "y"] * 20})
+    y = np.array([0, 1] * 20)
+    modele = make_pipeline(ColumnTransformer([("n", StandardScaler(), ["a"]), ("c", OneHotEncoder(), ["b"])]), LogisticRegression())
+    cross_val_score(modele, X, y, cv=StratifiedKFold(2), scoring="roc_auc")
+    import streamlit  # noqa: F401
+    print("AUTOTEST OK")
+    return 0
+
+
 def main() -> None:
+    if "--autotest" in sys.argv:
+        sys.exit(autotest())
     donnees = dossier_donnees()
     fichier_port = donnees / "port.txt"
     # Déjà lancé ? on rouvre simplement le navigateur au lieu de démarrer un second serveur.
