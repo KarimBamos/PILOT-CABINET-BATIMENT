@@ -71,6 +71,7 @@ import functools
 import json
 import os
 import struct
+import sys
 import hashlib
 import hmac
 import html
@@ -316,6 +317,9 @@ def lire_secret(cle: str):
     try:
         return st.secrets[cle]
     except Exception:  # pas de fichier secrets, ou clé absente
+        # Version installée (.exe) : pas de mode démonstration, connexion obligatoire (sauf si demo_autorise = true dans secrets.toml).
+        if cle == "demo_autorise" and os.environ.get("PILOT_CABINET_SANS_DEMO"):
+            return False
         return None
 
 
@@ -3246,7 +3250,11 @@ def bloc_identite_sidebar() -> None:
     """Photo, nom du cabinet et badge en haut de la barre latérale."""
     avatar_html = ""
     try:
-        with open(DOSSIER / PHOTO_PROFIL, "rb") as img_file:
+        # photo personnalisée dans le dossier de données, sinon celle livrée avec le programme (version installée .exe)
+        fichier_avatar = DOSSIER / PHOTO_PROFIL
+        if not fichier_avatar.is_file():
+            fichier_avatar = Path(getattr(sys, "_MEIPASS", Path(__file__).parent)) / PHOTO_PROFIL
+        with open(fichier_avatar, "rb") as img_file:
             encoded_img = base64.b64encode(img_file.read()).decode()
         avatar_html = ('<div style="display:flex;justify-content:center;margin:4px 0 8px;">'
                        f'<img src="data:image/jpeg;base64,{encoded_img}" style="width:96px;height:96px;border-radius:50%;'
@@ -9589,10 +9597,86 @@ def portail() -> None:
     st.stop()
 
 
+# =============================================================================
+# ACTIVATION (version installée) : code fourni par le cabinet, demandé une seule fois avant tout compte
+# =============================================================================
+ACTIVATION_ESSAIS_MAX = 5
+ACTIVATION_BLOCAGE_MIN = 15
+
+
+def licence_config() -> list[dict]:
+    """Codes d'activation valides (empreintes PBKDF2 uniquement, jamais le code). Liste vide = pas d'activation exigée."""
+    fichier = Path(getattr(sys, "_MEIPASS", Path(__file__).parent)) / "licence.json"
+    try:
+        donnees = json.loads(fichier.read_text(encoding="utf-8"))
+        return [e for e in donnees.get("codes", []) if {"nom", "sel", "empreinte", "iterations"} <= set(e)]
+    except (OSError, ValueError, AttributeError):
+        return []
+
+
+def empreinte_code(code: str, entree: dict) -> str:
+    return hashlib.pbkdf2_hmac("sha256", code.encode("utf-8"), bytes.fromhex(entree["sel"]), int(entree["iterations"])).hex()
+
+
+def jeton_activation(entree: dict) -> str:
+    return hmac.new(bytes.fromhex(entree["empreinte"]), b"pilot-cabinet-activation:" + entree["nom"].encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def activation_valide(codes: list[dict]) -> bool:
+    try:
+        jeton = json.loads((DOSSIER / "activation.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return any(hmac.compare_digest(str(jeton.get("jeton", "")), jeton_activation(e)) for e in codes)
+
+
+def controle_activation() -> None:
+    """Bloque tout (création de compte comprise) tant que le code d'activation du cabinet n'a pas été saisi sur cet ordinateur."""
+    codes = licence_config()
+    if not codes or activation_valide(codes):
+        return
+    fichier_essais = DOSSIER / "activation_essais.json"
+    try:
+        etat = json.loads(fichier_essais.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        etat = {"echecs": 0, "debloque": 0}
+    maintenant = time.time()
+    st.markdown("<div style='height:8vh'></div>", unsafe_allow_html=True)
+    _, centre, _ = st.columns([1, 1.4, 1])
+    with centre:
+        st.markdown("## 🔐 Activation de PILOT-CABINET")
+        st.caption("Cette application est réservée. Saisissez le code d'activation remis par le cabinet (demandé une seule fois sur cet ordinateur).")
+        if etat.get("debloque", 0) > maintenant:
+            st.error(f"Trop d'essais. Réessayez dans {int((etat['debloque'] - maintenant) // 60) + 1} minute(s).")
+            st.stop()
+        with st.form("form_activation"):
+            code = st.text_input("Code d'activation", type="password", max_chars=128)
+            valider = st.form_submit_button("Activer", type="primary", **PLEINE_LARGEUR)
+        if valider:
+            code = code.strip()
+            trouve = next((e for e in codes if code and hmac.compare_digest(empreinte_code(code, e), e["empreinte"])), None)
+            if trouve:
+                (DOSSIER / "activation.json").write_text(json.dumps({"code": trouve["nom"], "jeton": jeton_activation(trouve),
+                                                                   "date": datetime.now().isoformat(timespec="seconds")}), encoding="utf-8")
+                with contextlib.suppress(OSError):
+                    fichier_essais.unlink()
+                st.rerun()
+            etat["echecs"] = int(etat.get("echecs", 0)) + 1
+            if etat["echecs"] >= ACTIVATION_ESSAIS_MAX:
+                etat = {"echecs": 0, "debloque": maintenant + ACTIVATION_BLOCAGE_MIN * 60}
+                st.error(f"Trop d'essais : accès bloqué {ACTIVATION_BLOCAGE_MIN} minutes.")
+            else:
+                st.error("Code d'activation incorrect.")
+            with contextlib.suppress(OSError):
+                fichier_essais.write_text(json.dumps(etat), encoding="utf-8")
+    st.stop()
+
+
 def main() -> None:
     st.set_page_config(page_title="PILOT-CABINET", page_icon="🏗️", layout="wide")
     appliquer_theme_sombre()
     design_et_bandeau()
+    controle_activation()
     controle_acces()
     bloc_identite_sidebar()
 

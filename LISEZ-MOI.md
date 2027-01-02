@@ -20,3 +20,11 @@ Installez Python 3.12 (cochez « Add to PATH ») et Inno Setup 6, puis double-cl
 - L'outil tourne sur UN ordinateur : les autres collaborateurs ne l'atteignent pas. Pour travailler à plusieurs (équipe, clients, intervenants externes), il faut l'héberger (serveur ou Streamlit Cloud).
 - Mise à jour : remplacez `app.py`, relancez la construction, réinstallez par-dessus.
 - Le code source est embarqué dans le programme : ne le diffusez pas à des tiers si vous voulez le garder privé.
+
+## Code d'activation (réserver l'outil à vos clients)
+Avant de pouvoir créer un compte, toute personne qui installe l'outil doit saisir un **code d'activation** (une seule fois par ordinateur).
+1. Sur votre PC : `python generer_licence.py` : donnez un nom et un code (12 caractères minimum) par cabinet. Le fichier `licence.json` ne contient que des empreintes, jamais les codes.
+2. Sur GitHub : **Settings > Secrets and variables > Actions > New repository secret**, nom `LICENCE_JSON`, valeur = tout le contenu de `licence.json`.
+3. N'ajoutez JAMAIS `licence.json` au dépôt (ajoutez `licence.json` dans `.gitignore`).
+4. Lancez la construction : l'installateur exige alors le code. Sans le secret, la construction échoue volontairement.
+Pour retirer un cabinet : régénérez `licence.json` sans lui, mettez à jour le secret et reconstruisez (les anciens installateurs restent activés).

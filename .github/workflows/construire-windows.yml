@@ -15,11 +15,18 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
+      - name: Code(s) d'activation (secret LICENCE_JSON)
+        shell: pwsh
+        env:
+          LICENCE_JSON: ${{ secrets.LICENCE_JSON }}
+        run: |
+          if (-not $env:LICENCE_JSON) { throw "Secret LICENCE_JSON manquant : installateur sans activation refuse" }
+          Set-Content -Path licence.json -Value $env:LICENCE_JSON -Encoding utf8
       - name: Construire l'application
         shell: cmd
         run: >
           pyinstaller --noconfirm --clean --name PILOT-CABINET --icon icone.ico --console
-          --add-data "app.py;." --collect-all streamlit --collect-all plotly --collect-all altair --collect-all fpdf --collect-all gspread --collect-all sklearn --collect-all scipy --collect-all docx --collect-all qrcode
+          --add-data "app.py;." --add-data "OIP.jpg;." --add-data "licence.json;." --collect-all streamlit --collect-all plotly --collect-all altair --collect-all fpdf --collect-all gspread --collect-all sklearn --collect-all scipy --collect-all docx --collect-all qrcode
           --collect-submodules google --copy-metadata streamlit --copy-metadata fpdf2 --copy-metadata gspread
           --hidden-import openpyxl --hidden-import PIL lanceur.py
       - name: Tester les bibliotheques embarquees
