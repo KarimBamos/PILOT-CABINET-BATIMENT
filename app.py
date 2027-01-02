@@ -13,6 +13,12 @@ réceptions, stock, factures et règlements fournisseurs, dettes (fournisseurs.s
 Portail client : chaque client ne voit que ses devis (acceptation ou refus), factures, échéances, paiements, avancement,
 documents partagés, demandes d'information et notifications ; accès revérifié à chaque action.
 
+Projets : un projet regroupe les études (devis d'honoraires : architecture, ingénierie, sécurité incendie, efficacité énergétique,
+étude de sol, frais de permis ; TVA facultative) et les chantiers (travaux). Rapport complet d'un projet jusqu'à une date choisie.
+Équipe : membres du cabinet et intervenants externes ; un intervenant externe a un compte en lecture seule limité aux projets
+qui lui sont affectés (jamais de finances, clients ni contrats). Pourcentages d'acompte / intermédiaire / solde fixés par
+l'administrateur, projet par projet, après accord avec le client.
+
 Lancer :  streamlit run app.py
 
 Stockage
@@ -39,7 +45,7 @@ Espace client (inscription en ligne)
 
 Sécurité (mode réel)
   - contrôles faits CÔTÉ SERVEUR à chaque opération : permissions nommées (PERMISSIONS), garde de chaque page,
-    rôle relu depuis la base à chaque exécution ; `ignorer_droits=True` n'existe qu'avec une permission nommée ;
+    rôle relu depuis la base à chaque exécution ; le contournement des droits par table exige toujours une permission nommée (permission=...) ;
   - inscription avec code e-mail (15 min, 5 essais, usage unique) ; réinitialisation du mot de passe par code ;
   - verrouillage persistant (5 échecs : 15 min ; 10 en 24 h : 1 h), même pour un identifiant inconnu ;
   - sessions : expiration après inactivité et durée maximale, fermeture à distance, « me déconnecter partout » ;
@@ -131,7 +137,8 @@ CATEGORIES_DOC = ["Plans & Calculs", "Procès-verbaux", "Devis & Contrats", "Fac
 EXTENSIONS_DOC = ["pdf", "docx", "doc", "xlsx", "xls", "jpg", "jpeg", "png", "dwg", "zip"]
 PHOTO_PROFIL = "OIP.jpg"
 
-DOSSIER = Path(__file__).parent
+# Version installée (.exe) : les données vivent dans un dossier de l'utilisateur (variable posée par le lanceur), jamais dans le programme.
+DOSSIER = Path(os.environ.get("PILOT_CABINET_DONNEES") or Path(__file__).parent)
 FICHIER_DONNEES = DOSSIER / "donnees_cabinet.xlsx"
 DOSSIER_PHOTOS = DOSSIER / "PHOTO_CHANTIER"
 DOSSIER_DOCUMENTS = DOSSIER / "DOCUMENTS"
@@ -176,10 +183,11 @@ SCHEMA = {
               "materiaux": "n", "main_oeuvre": "n", "equipement": "n", "sous_traitance": "n",
               "frais_generaux_pct": "n", "marge_pct": "n", "tva_pct": "n", "cout_revient": "n",
               "prix_ht": "n", "prix_ttc": "n", "statut": "s", "date_decision": "d",
-              "motif_refus": "s"},
+              "motif_refus": "s", "nature": "s", "conditions_paiement": "s", "conditions_date": "d", "conditions_notes": "s"},
+    "honoraires": {"id": "s", "devis_id": "s", "prestation": "s", "libelle": "s", "montant": "n", "debours": "s"},
     "chantiers": {"id": "s", "devis_id": "s", "nom": "s", "localisation": "s", "responsable": "s",
                   "date_debut": "d", "date_fin_prevue": "d", "date_fin_reelle": "d",
-                  "avancement": "n", "depenses": "n", "observations": "s"},
+                  "avancement": "n", "depenses": "n", "observations": "s", "nature": "s"},
     "echeances": {"id": "s", "devis_id": "s", "libelle": "s", "montant": "n", "date_echeance": "d"},
     "paiements": {"id": "s", "devis_id": "s", "date_paiement": "d", "montant": "n",
                   "mode": "s", "reference": "s", "facture_id": "s"},
@@ -194,7 +202,7 @@ SCHEMA = {
     "avancements": {"id": "s", "chantier_id": "s", "date": "d", "avancement": "n"},
     "utilisateurs": {"id": "s", "nom": "s", "identifiant": "s", "role": "s", "mot_de_passe": "s", "actif": "s", "client_id": "s",
                      "email": "s", "email_verifie": "s", "session_v": "n", "mfa_actif": "s", "mfa_secret": "s", "mfa_codes": "s",
-                     "mfa_pas": "n", "consentement_le": "s"},
+                     "mfa_pas": "n", "consentement_le": "s", "membre_id": "s"},
     "jetons": {"id": "s", "identifiant": "s", "objet": "s", "code_hash": "s", "cree": "s", "expire": "s", "tentatives": "n", "utilise": "s"},
     "connexions": {"id": "s", "identifiant": "s", "date_heure": "s", "succes": "s", "evenement": "s"},
     "journal": {"id": "s", "date_heure": "s", "utilisateur": "s", "action": "s"},
@@ -204,8 +212,10 @@ SCHEMA = {
                      "delai_jours": "n", "statut": "s", "notes": "s", "solde": "n", "solde_ouverture": "n"},
     "materiaux": {"id": "s", "fournisseur_id": "s", "materiau": "s", "unite": "s", "quantite": "n", "prix_unitaire": "n"},
     "documents": {"id": "s", "chantier_id": "s", "titre": "s", "categorie": "s", "date": "d", "fichier": "s",
-                  "taille": "n", "auteur": "s", "visible_client": "s"},
-    "equipe": {"id": "s", "nom": "s", "poste": "s", "telephone": "s", "email": "s", "specialite": "s", "actif": "s", "photo": "s"},
+                  "taille": "n", "auteur": "s", "visible_client": "s", "visible_externe": "s"},
+    "equipe": {"id": "s", "nom": "s", "poste": "s", "telephone": "s", "email": "s", "specialite": "s", "actif": "s", "photo": "s",
+               "type": "s", "organisation": "s"},
+    "affectations": {"id": "s", "chantier_id": "s", "membre_id": "s", "fonction": "s", "date_debut": "d"},
     "phases": {"id": "s", "chantier_id": "s", "phase": "s", "ordre": "n", "date_debut": "d", "date_fin_prevue": "d",
                "date_fin_reelle": "d", "avancement": "n", "statut": "s"},
     "jalons": {"id": "s", "chantier_id": "s", "libelle": "s", "date_prevue": "d", "date_reelle": "d", "statut": "s", "commentaire": "s"},
@@ -248,8 +258,8 @@ ROLES = {
                        "ecriture": {"clients", "devis", "chantiers", "echeances", "photos", "taches", "documents", "fournisseurs", "materiaux",
                                     "interactions", "avancements", "equipe", "phases", "jalons", "journal_chantier", "situations", "ordres_service",
                                     "avenants", "risques", "receptions", "demandes_prix", "offres_prix", "commandes", "lignes_commande",
-                                    "receptions_materiaux", "mouvements_stock", "demandes_info", "decisions_devis"},
-                       "detail": "Clients, devis, chantiers, tâches, documents, fournisseurs et achats (sans validation ni paiement). Sans la finance."},
+                                    "receptions_materiaux", "mouvements_stock", "demandes_info", "decisions_devis", "honoraires", "affectations"},
+                       "detail": "Clients, devis, projets, tâches, documents, fournisseurs et achats (sans validation ni paiement). Sans la finance."},
     "Comptable": {"pages": ["accueil", "paiements", "factures", "fiche_chantier", "fournisseurs", "achats", "calendrier", "finance", "budget", "reporting", "parametres"],
                   "ecriture": {"paiements", "factures", "depenses", "chantiers", "fournisseurs", "materiaux", "situations", "avenants",
                                "factures_fournisseurs", "reglements_fournisseurs"},
@@ -257,9 +267,16 @@ ROLES = {
     "Lecture seule": {"pages": ["accueil", "calendrier", "budget", "prevision", "reporting", "parametres"], "ecriture": set(),
                       "detail": "Consultation du tableau de bord, du budget, du calendrier, des prévisions et des rapports."},
     "Client": {"pages": ["espace_client", "portail"], "ecriture": {"clients"},
-               "detail": "Compte créé par le client lui-même : « Espace client » (ses coordonnées) et « Mon portail » (uniquement ses devis, factures, chantiers et documents autorisés)."},
+               "detail": "Compte créé par le client lui-même : « Espace client » (ses coordonnées) et « Mon portail » (uniquement ses devis, factures, projets et documents autorisés)."},
 }
-ROLES_PERSONNEL = [r for r in ROLES if r != "Client"]
+ROLES["Intervenant externe"] = {
+    "pages": ["fiche_chantier", "taches", "documents"], "ecriture": set(),
+    "detail": "Personne extérieure au cabinet (architecte, géotechnicien, bureau de contrôle...) : accès en lecture, uniquement aux projets "
+              "qui lui sont affectés (fiche projet, ses tâches, documents partagés). Aucun accès aux finances, clients ni contrats."}
+ROLES_PERSONNEL = [r for r in ROLES if r not in ("Client", "Intervenant externe")]
+
+
+DEFAUTS_COLONNES = {"devis": {"nature": "Travaux"}, "chantiers": {"nature": "Travaux"}, "equipe": {"type": "Interne"}}
 
 
 def normaliser(table: str, df: pd.DataFrame) -> pd.DataFrame:
@@ -274,6 +291,8 @@ def normaliser(table: str, df: pd.DataFrame) -> pd.DataFrame:
         else:
             # le "=" initial est retiré pour qu'une saisie ne devienne jamais une formule
             out[col] = s.fillna("").astype(str).str.lstrip("=").str.strip()
+    for col, valeur in DEFAUTS_COLONNES.get(table, {}).items():  # anciens classeurs : colonne absente ou vide
+        out[col] = out[col].where(out[col] != "", valeur)
     return out[out["id"] != ""].reset_index(drop=True)
 
 
@@ -807,7 +826,7 @@ def valider_commande(d: dict, cid: str, par: str, quand=None, forcer: bool = Fal
     if c["chantier_id"]:
         bc = budgets_chantiers(d).set_index("id")
         if c["chantier_id"] in bc.index and total > float(bc.at[c["chantier_id"], "reste_a_engager"]) + 0.5 and not forcer:
-            return (f"Cette commande ({fcfa(total)}) dépasse le reste à engager du chantier ({fcfa(bc.at[c['chantier_id'], 'reste_a_engager'])}). "
+            return (f"Cette commande ({fcfa(total)}) dépasse le reste à engager du projet ({fcfa(bc.at[c['chantier_id'], 'reste_a_engager'])}). "
                     "Cochez « Valider malgré le dépassement » pour confirmer.")
     numero = c["numero"] or numero_document(d["commandes"], "numero", "BC", quand)
     maj(d, "commandes", cid, {"numero": numero, "statut": "Validée", "valide_par": par, "date_validation": quand})
@@ -879,7 +898,7 @@ def sortie_stock(d: dict, materiau: str, unite: str, qte: float, quand, chantier
     if qte > dispo + 1e-9:
         return f"Stock insuffisant : {dispo:g} {unite} disponible(s)."
     if chantier_id and chantier_id not in set(d["chantiers"]["id"]):
-        return "Chantier introuvable."
+        return "Projet introuvable."
     ajouter(d, "mouvements_stock", "MS", {"date": quand, "materiau": materiau, "unite": unite, "type": "Sortie", "quantite": qte, "prix_unitaire": 0.0,
                                           "chantier_id": chantier_id, "reference": "", "auteur": auteur, "notes": notes})
     return ""
@@ -919,7 +938,7 @@ def enregistrer_facture_fournisseur(d: dict, fid: str, commande_id: str, referen
             return f"Le montant dépasse la commande ({fcfa(total)}) : reste à facturer {fcfa(max(total - deja, 0))}."
         chantier_id = cmd.at[commande_id, "chantier_id"]
     elif chantier_id and chantier_id not in set(d["chantiers"]["id"]):
-        return "Chantier introuvable."
+        return "Projet introuvable."
     nid = ajouter(d, "factures_fournisseurs", "FF", {"fournisseur_id": fid, "commande_id": commande_id, "chantier_id": chantier_id, "reference": reference,
                                                       "date_facture": quand, "date_echeance": echeance, "montant_ttc": montant, "statut": "Enregistrée", "notes": notes})
     if not commande_id:  # achat sans bon de commande : la dette crée l'engagement de dépense
@@ -978,7 +997,7 @@ def regler_fournisseur(d: dict, fid: str, facture_id: str, montant: float, quand
         if montant > ouverture_restante(d, fid) + 0.5:
             return f"Le montant dépasse le solde antérieur restant ({fcfa(ouverture_restante(d, fid))})."
         if chantier_id and chantier_id not in set(d["chantiers"]["id"]):
-            return "Chantier introuvable."
+            return "Projet introuvable."
     dep = d["depenses"].copy()
     restant, libere = float(montant), 0.0
     for i in dep[(dep["achat_ref"].isin(refs)) & (dep_statut(dep) == "Engagée")].sort_values("date").index if refs else []:
@@ -1128,6 +1147,56 @@ def suivi_portail_demo(d: dict, auj: pd.Timestamp) -> None:
                                        "repondu_par": "Ing. Sanou"})
     ajouter(d, "demandes_info", "DI", {"client_id": dv["client_id"], "devis_id": dv["id"], "date": auj - pd.Timedelta(days=1), "sujet": "Visite du chantier",
                                        "message": "Serait-il possible de visiter le chantier samedi ?", "statut": "Nouvelle"})
+
+
+def suivi_etudes_demo(d: dict, auj: pd.Timestamp) -> None:
+    """Deux projets d'études (honoraires) et trois intervenants externes fictifs, avec leurs affectations."""
+    cl = d["clients"]
+    if cl.empty:
+        return
+    externes = [("Dr. Kiéma Salif", "Géotechnicien", "Bureau Géotech Faso", "Étude de sol"),
+                ("Mme Zoungrana Aïcha", "Architecte", "Atelier Archi Plus", "Étude architecturale"),
+                ("Ing. Bambara Paul", "Ingénieur sécurité incendie", "SécuriBat Conseil", "Sécurité incendie")]
+    ids = [ajouter(d, "equipe", "EQ", {"nom": n, "poste": po, "telephone": "70 00 00 0%d" % i, "email": "", "specialite": po, "actif": "oui",
+                                       "type": "Externe", "organisation": org}) for i, (n, po, org, _) in enumerate(externes)]
+    modeles = [("Villa R+1 : études complètes", [("Étude architecturale", 1_200_000), ("Étude d'ingénierie", 900_000), ("Étude de sol", 350_000),
+                                                 ("Frais de permis de construction", 250_000)], True, 70, 0),
+               ("Immeuble de bureaux : sécurité incendie et efficacité énergétique", [("Sécurité incendie", 800_000), ("Efficacité énergétique", 600_000)], False, 25, 0)]
+    for k, (objet, lignes, assujetti, jours_depuis, _) in enumerate(modeles):
+        client = cl.iloc[(k + 3) % len(cl)]
+        tva = float(PARAM["tva"]) if assujetti else 0.0
+        hono, deb, cout, ht, ttc = calculer_honoraires(lignes, float(PARAM["frais_generaux"]), float(PARAM["marge"]), tva)
+        debut = auj - pd.Timedelta(days=jours_depuis)
+        fin = debut + pd.Timedelta(days=120)
+        did = ajouter(d, "devis", "DV", {"client_id": client["id"], "date_devis": debut - pd.Timedelta(days=10), "objet": objet, "type_projet": "Études et honoraires",
+                                         "materiaux": 0, "main_oeuvre": 0, "equipement": 0, "sous_traitance": 0,
+                                         "frais_generaux_pct": float(PARAM["frais_generaux"]), "marge_pct": float(PARAM["marge"]), "tva_pct": tva,
+                                         "cout_revient": cout, "prix_ht": ht, "prix_ttc": ttc, "statut": "Validé", "date_decision": debut - pd.Timedelta(days=3),
+                                         "nature": "Études", "conditions_paiement": conditions_texte(50, 0), "conditions_date": debut - pd.Timedelta(days=3)})
+        for prest, mt in lignes:
+            ajouter(d, "honoraires", "HN", {"devis_id": did, "prestation": prest, "libelle": "", "montant": mt,
+                                            "debours": "oui" if prest == PRESTATION_PERMIS else "non"})
+        cid = ajouter(d, "chantiers", "CH", {"devis_id": did, "nom": objet, "localisation": client["ville"], "responsable": "Ing. Sanou", "date_debut": debut,
+                                             "date_fin_prevue": fin, "avancement": 45 if k == 0 else 20, "nature": "Études"})
+        for lib, mt, quand in echeancier_type(ttc, debut, fin, 50, 0):
+            ajouter(d, "echeances", "EC", {"devis_id": did, "libelle": lib, "montant": mt, "date_echeance": quand})
+        for i, ph in enumerate(PHASES_ETUDE):
+            av = 100 if i < 2 else (50 if i == 2 else 0)
+            ajouter(d, "phases", "PH", {"chantier_id": cid, "phase": ph, "ordre": i + 1, "date_debut": debut + pd.Timedelta(days=i * 18),
+                                        "date_fin_prevue": debut + pd.Timedelta(days=i * 18 + 17), "avancement": av,
+                                        "statut": "Terminée" if av >= 100 else ("En cours" if av > 0 else "À venir")})
+        ajouter(d, "jalons", "JL", {"chantier_id": cid, "libelle": "Validation de l'avant-projet par le client", "date_prevue": debut + pd.Timedelta(days=50), "statut": "À venir"})
+        ajouter(d, "avancements", "AV", {"chantier_id": cid, "date": auj, "avancement": 45 if k == 0 else 20})
+        nom_ext = externes[k][0]
+        ajouter(d, "taches", "TK", {"chantier_id": cid, "titre": "Livrer le rapport de la mission " + externes[k][3].lower(), "description": "À remettre au chef de projet.",
+                                    "responsable": nom_ext, "priorite": "Normale", "statut": "En cours", "date_creation": debut, "date_echeance": auj + pd.Timedelta(days=10)})
+        ajouter(d, "documents", "DC", {"chantier_id": cid, "titre": "Cahier des charges de l'étude", "categorie": "Étude", "date": debut, "fichier": "", "taille": 0,
+                                       "auteur": "Ing. Sanou", "visible_client": "oui", "visible_externe": "oui"})
+        ajouter(d, "documents", "DC", {"chantier_id": cid, "titre": "Offre de prix interne (confidentielle)", "categorie": "Contrat", "date": debut, "fichier": "", "taille": 0,
+                                       "auteur": "Ing. Sanou", "visible_client": "non", "visible_externe": "non"})
+        ajouter(d, "affectations", "AF", {"chantier_id": cid, "membre_id": ids[k], "fonction": externes[k][3], "date_debut": debut})
+        if k == 0:
+            ajouter(d, "affectations", "AF", {"chantier_id": cid, "membre_id": ids[1], "fonction": "Étude architecturale", "date_debut": debut})
 
 
 def suivi_finance_demo(data: dict, auj: pd.Timestamp, rng) -> None:
@@ -1427,6 +1496,7 @@ def generer_demo() -> dict[str, pd.DataFrame]:
     recalculer_agregats(sortie)
     suivi_achats_demo(sortie, pd.Timestamp(auj), rng)
     suivi_portail_demo(sortie, pd.Timestamp(auj))
+    suivi_etudes_demo(sortie, pd.Timestamp(auj))
     recalculer_agregats(sortie)
     return sortie
 
@@ -1632,6 +1702,10 @@ PERMISSIONS: dict[str, set] = {
     # portail client : uniquement le rôle Client, et chaque opération re-vérifie qu'il s'agit de SON dossier
     "portail.notifications": {"Client"}, "portail.decider": {"Client"}, "portail.demander": {"Client"},
     "portail.fiche_creer": {"Client"}, "portail.fiche_modifier": {"Client"}, "portail.fiche_supprimer": {"Client"},
+    # projets : conditions de paiement négociées (administrateur), rapport complet, équipes externes
+    "projet.conditions_paiement": {"Administrateur"},
+    "projet.rapport": {"Administrateur", "Gestionnaire", "Chef de projet", "Comptable"},
+    "equipe.affecter": {"Administrateur", "Gestionnaire", "Chef de projet"},
 }
 MAX_ECHECS = 5            # échecs consécutifs avant verrouillage de 15 minutes
 MAX_ECHECS_JOUR = 10      # échecs consécutifs sur 24 h avant verrouillage d'une heure
@@ -1852,7 +1926,8 @@ def finaliser_connexion(ligne: dict) -> None:
     """Dernière étape (mot de passe, e-mail et MFA validés) : ouvre la session et journalise."""
     ident = ligne["identifiant"]
     st.session_state.user = {"nom": ligne["nom"], "identifiant": ident, "role": ligne["role"],
-                             "debut": time.time(), "derniere": time.time(), "session_v": int(ligne.get("session_v") or 0)}
+                             "debut": time.time(), "derniere": time.time(), "session_v": int(ligne.get("session_v") or 0),
+                             "membre_id": str(ligne.get("membre_id") or "")}
     for k in ("auth_attente", "message_session"):
         st.session_state.pop(k, None)
 
@@ -2040,7 +2115,7 @@ def valider_session(data: dict) -> None:
     if ligne.empty or ligne.iloc[0]["actif"] != "oui" or ligne.iloc[0]["role"] not in ROLES or int(ligne.iloc[0]["session_v"]) != u.get("session_v", 0):
         fermer_session("Votre session a été fermée (compte modifié, désactivé ou déconnexion demandée). Reconnectez-vous.")
     l = ligne.iloc[0]
-    st.session_state.user = {**u, "nom": l["nom"], "role": l["role"], "derniere": maintenant}  # un changement de rôle est immédiat
+    st.session_state.user = {**u, "nom": l["nom"], "role": l["role"], "derniere": maintenant, "membre_id": str(l["membre_id"])}  # un changement de rôle est immédiat
 
 
 def reviser_session(d: dict, uid: str) -> None:
@@ -2609,11 +2684,11 @@ def alertes(data: dict) -> list[dict]:
     jl = data["jalons"]
     jl_ret = jl[jl["date_reelle"].isna() & jl["date_prevue"].notna() & (jl["date_prevue"] < auj)]
     if len(jl_ret):
-        ajout("attention", f"{len(jl_ret)} jalon(s) de chantier en retard", ", ".join(jl_ret["libelle"].head(2)) + ("..." if len(jl_ret) > 2 else ""), "fiche_chantier")
+        ajout("attention", f"{len(jl_ret)} jalon(s) de projet en retard", ", ".join(jl_ret["libelle"].head(2)) + ("..." if len(jl_ret) > 2 else ""), "fiche_chantier")
     rk = data["risques"]
     rk_crit = rk[(rk["statut"] == "Ouvert") & (rk["probabilite"] * rk["impact"] >= 15)]
     if len(rk_crit):
-        ajout("critique", f"{len(rk_crit)} risque(s) de chantier critique(s)", ", ".join(rk_crit["description"].head(2)), "fiche_chantier")
+        ajout("critique", f"{len(rk_crit)} risque(s) de projet critique(s)", ", ".join(rk_crit["description"].head(2)), "fiche_chantier")
     sit_a = data["situations"][data["situations"]["statut"] == "Soumise"]
     if len(sit_a):
         ajout("info", f"{len(sit_a)} situation(s) de travaux à valider", fcfa(sit_a["montant_travaux"].sum()), "fiche_chantier")
@@ -2623,7 +2698,7 @@ def alertes(data: dict) -> list[dict]:
     rc = data["receptions"]
     rc_ret = rc[(rc["statut"] == "Planifiée") & rc["date_prevue"].notna() & (rc["date_prevue"] < auj)]
     if len(rc_ret):
-        ajout("attention", f"{len(rc_ret)} réception(s) de chantier dépassée(s)", "Date prévue passée sans réalisation", "fiche_chantier")
+        ajout("attention", f"{len(rc_ret)} réception(s) de projet dépassée(s)", "Date prévue passée sans réalisation", "fiche_chantier")
 
     cl_ligne = data["clients"]
     recents = cl_ligne[(cl_ligne["source"] == SOURCE_EN_LIGNE) & cl_ligne["date_creation"].notna()
@@ -2807,7 +2882,7 @@ def barres_h(labels, valeurs, textes, titre: str, couleur=BLEU) -> None:
     graphique(fig, titre)
 
 
-def pdf_devis(devis: pd.Series, client: pd.Series) -> bytes:
+def pdf_devis(devis: pd.Series, client: pd.Series, lignes: list | None = None) -> bytes:
     def t(x) -> str:  # les polices PDF standard ne couvrent que le latin-1
         x = str(x).replace("’", "'").replace("œ", "oe").replace("–", "-").replace("—", "-")
         return x.encode("latin-1", "replace").decode("latin-1")
@@ -2833,13 +2908,25 @@ def pdf_devis(devis: pd.Series, client: pd.Series) -> bytes:
     ligne(f"Objet : {devis['objet']} ({devis['type_projet']})", 11)
     pdf.ln(4)
     tva = devis["prix_ttc"] - devis["prix_ht"]
-    for libelle, montant, style in (("Montant hors taxes", devis["prix_ht"], ""),
-                                    (f"TVA ({devis['tva_pct']:g} %)", tva, ""),
-                                    ("TOTAL TTC", devis["prix_ttc"], "B")):
+    assujetti = float(devis["tva_pct"]) > 0
+    if lignes:
+        pdf.set_font("Helvetica", "B", 10)
+        pdf.cell(120, 8, "Prestation", border=1, fill=False)
+        pdf.cell(70, 8, "Montant HT", border=1, align="R", new_x="LMARGIN", new_y="NEXT")
+        pdf.set_font("Helvetica", "", 10)
+        for nom, mt in lignes:
+            pdf.cell(120, 8, t(nom[:60]), border=1)
+            pdf.cell(70, 8, t(fcfa(mt)), border=1, align="R", new_x="LMARGIN", new_y="NEXT")
+        pdf.ln(3)
+    lignes_total = [("Montant hors taxes", devis["prix_ht"], "")]
+    lignes_total += [(f"TVA ({devis['tva_pct']:g} %)", tva, ""), ("TOTAL TTC", devis["prix_ttc"], "B")] if assujetti else                     [("TVA : client non assujetti", 0, ""), ("NET A PAYER", devis["prix_ttc"], "B")]
+    for libelle, montant, style in lignes_total:
         pdf.set_font("Helvetica", style, 11)
         pdf.cell(120, 9, t(libelle), border=1)
         pdf.cell(70, 9, t(fcfa(montant)), border=1, align="R", new_x="LMARGIN", new_y="NEXT")
     pdf.ln(8)
+    if str(devis.get("conditions_paiement", "") or ""):
+        ligne("Conditions de paiement : " + str(devis["conditions_paiement"]))
     ligne("Devis valable 30 jours à compter de sa date d'émission.")
     pdf.ln(16)
     ligne("Signature du client                                                        Le Cabinet")
@@ -3084,7 +3171,7 @@ def design_et_bandeau() -> None:
     if AFFICHER_BANDEAU:
         bandeau = ('<div class="fixed-ticker"><marquee behavior="scroll" direction="left" scrollamount="5">'
                    '&nbsp; PILOT-CABINET &bull; INGÉNIERIE BÂTIMENT &amp; GÉNIE CIVIL &nbsp;&bull;&nbsp; '
-                   'DEVIS, MARGES, ÉCHÉANCIERS &amp; SUIVI DES CHANTIERS EN TEMPS RÉEL &nbsp;&bull;&nbsp; '
+                   'DEVIS, MARGES, ÉCHÉANCIERS &amp; SUIVI DES PROJETS EN TEMPS RÉEL &nbsp;&bull;&nbsp; '
                    'RECOUVREMENT, TRÉSORERIE, PRÉVISIONS &amp; ROI MARKETING &nbsp;&bull;&nbsp; SYSTÈME OPÉRATIONNEL'
                    '</marquee></div>')
     st.markdown("<style>" + textwrap.dedent(f"""
@@ -3171,7 +3258,7 @@ def bloc_identite_sidebar() -> None:
         '<div class="sidebar-top-profil">' + avatar_html
         + '<div class="sidebar-profil-titre">🏗️ PILOT-CABINET</div>'
         + f'<div class="sidebar-profil-legende">{html.escape(CABINET["nom"])}</div>'
-        + '<span class="status-badge">● BUREAU D\'ÉTUDES &amp; CHANTIERS ACTIF</span></div>', unsafe_allow_html=True)
+        + '<span class="status-badge">● BUREAU D\'ÉTUDES &amp; PROJETS ACTIF</span></div>', unsafe_allow_html=True)
 
 
 def sparkline(valeurs, couleur: str, w: int = 120, h: int = 40) -> str:
@@ -3310,7 +3397,7 @@ def pastille_type(type_: str) -> str:
 
 def tableau_projets_recents(data: dict, ch: pd.DataFrame, n: int = 6) -> None:
     if ch.empty:
-        st.info("Aucun chantier pour le moment.")
+        st.info("Aucun projet pour le moment.")
         return
     dv = data["devis"].set_index("id")
     photos = data["photos"].sort_values("date")
@@ -3436,7 +3523,7 @@ def page_tableau_de_bord() -> None:
         carte_kpi("📊", VIOLET, "CA signé (HT)", court(ca), d(ca_m) or f'<span class="kpi-sous">{texte_periode}</span>', ca_m.values, DEVISE)
     with k[2]:
         carte_kpi("✅", AQUA, "Taux d'achèvement", f"{taux_achevement:.0f} %",
-                  d(pd.Series(avanc_m)) or '<span class="kpi-sous">moyenne des chantiers actifs</span>', avanc_m)
+                  d(pd.Series(avanc_m)) or '<span class="kpi-sous">moyenne des projets actifs</span>', avanc_m)
     with k[3]:
         carte_kpi("🧾", JAUNE, "Impayés échus", f"{n_impayes}",
                   f'<span style="color:#ef4444;font-weight:700">{court(situ["echu_impaye"].sum())} {DEVISE}</span> <span class="kpi-sous">à ce jour</span>')
@@ -3451,8 +3538,6 @@ def page_tableau_de_bord() -> None:
     with k[3]:
         carte_kpi("📈", VIOLET, "Marge prévue", court(marge),
                   d(marge_m) or (f'<span class="kpi-sous">{marge / ca * 100:.1f} % du CA</span>'.replace(".", ",") if ca else ""), marge_m.values, DEVISE)
-
-    bloc_recommandations(data)
 
     g1, g2, g3 = st.columns([1.25, 1, 1.15])
     etiquettes = [m.strftime("%m/%Y") for m in mois]
@@ -3503,7 +3588,7 @@ def page_tableau_de_bord() -> None:
                                 "refuses": refuses, "libelle": nom_mois(mois_choisi) if mois_choisi is not None else texte_periode})
 
     st.subheader("Centre d'alertes et priorités")
-    t0, t1, t2, t3 = st.tabs(["Toutes les alertes", "Impayés", "Chantiers en retard ou à risque", "Devis à relancer"])
+    t0, t1, t2, t3 = st.tabs(["Toutes les alertes", "Impayés", "Projets en retard ou à risque", "Devis à relancer"])
     with t0:
         liste = alertes(data)
         icones = {"critique": "🔴", "attention": "🟠", "info": "🔵"}
@@ -3519,7 +3604,7 @@ def page_tableau_de_bord() -> None:
     with t2:
         tableau(ch[ch["etat"].isin(["En retard", "À risque"])].sort_values("jours_retard", ascending=False),
                 pourcents=("avancement", "theorique"), dates=("date_fin_prevue",),
-                nom="Chantier", responsable="Responsable", avancement="Réel", theorique="Attendu",
+                nom="Projet", responsable="Responsable", avancement="Réel", theorique="Attendu",
                 date_fin_prevue="Fin prévue", jours_retard="Jours de retard", etat="État")
     with t3:
         relance = dv[(dv["statut"] == "En attente") & (dv["date_devis"] <= auj - timedelta(days=int(PARAM["relance_jours"])))]
@@ -3640,6 +3725,229 @@ def page_clients() -> None:
 
 
 # =============================================================================
+# 9 bis. PROJETS D'ÉTUDES (HONORAIRES), CONDITIONS DE PAIEMENT PAR PROJET, INTERVENANTS EXTERNES
+# =============================================================================
+NATURES = ["Travaux", "Études"]
+PRESTATIONS_HONORAIRES = ["Étude architecturale", "Étude d'ingénierie", "Sécurité incendie", "Efficacité énergétique", "Étude de sol",
+                          "Frais de permis de construction"]
+PRESTATION_PERMIS = "Frais de permis de construction"   # débours : refacturé au réel, sans marge (sauf choix contraire)
+PRESTATION_AUTRES = "Autres frais"
+PHASES_ETUDE = ["Recueil des besoins", "Études préliminaires", "Avant-projet", "Études détaillées", "Dossier de permis", "Remise du dossier final"]
+LIBELLES_ECHEANCES = ["Acompte", "Situation intermédiaire", "Solde à la réception"]
+ROLE_EXTERNE = "Intervenant externe"
+
+
+def calculer_honoraires(lignes: list[tuple[str, float]], frais_generaux_pct: float, marge_pct: float, tva_pct: float,
+                        permis_avec_marge: bool = False) -> tuple[int, int, int, int, int]:
+    """Honoraires d'un devis d'études.
+
+    `lignes` : (prestation, montant). Les honoraires reçoivent frais généraux puis marge ; les frais de permis sont des débours
+    refacturés au réel (sans frais généraux ni marge) sauf si `permis_avec_marge`. La TVA s'applique au total hors taxes (0 = non assujetti).
+    Renvoie (honoraires, débours, coût de revient, prix HT, prix TTC)."""
+    permis = sum(float(m) for p, m in lignes if p == PRESTATION_PERMIS)
+    honoraires = sum(float(m) for p, m in lignes if p != PRESTATION_PERMIS)
+    soumis = honoraires + (permis if permis_avec_marge else 0.0)
+    hors = 0.0 if permis_avec_marge else permis
+    cout = soumis * (1 + frais_generaux_pct / 100) + hors
+    ht = soumis * (1 + frais_generaux_pct / 100) * (1 + marge_pct / 100) + hors
+    return round(honoraires), round(permis), round(cout), round(ht), round(ht * (1 + tva_pct / 100))
+
+
+def nature_du_devis(devis) -> str:
+    return "Études" if str(devis.get("nature", "")) == "Études" else "Travaux"
+
+
+def conditions_texte(acompte: float, inter: float) -> str:
+    return f"Acompte {acompte:g} % · Intermédiaire {inter:g} % · Solde {100 - acompte - inter:g} %"
+
+
+def echeances_facturees(d: dict, devis_id: str) -> set[str]:
+    f = d["factures"]
+    return set(f[(f["devis_id"] == devis_id) & (f["statut"] != "Annulée")]["echeance_id"]) - {""}
+
+
+def appliquer_conditions_paiement(d: dict, devis_id: str, acompte: float, inter: float, accord_le, note: str = "") -> str:
+    """Fixe les pourcentages de paiement négociés avec le client pour UN projet. Renvoie un message d'erreur, ou '' si c'est fait.
+
+    Une échéance déjà facturée est verrouillée : son pourcentage ne peut plus changer. Les autres sont recalculées sur le montant TTC du
+    contrat ; le solde absorbe les arrondis. Le total reste égal au montant TTC du devis."""
+    dv = d["devis"].set_index("id")
+    if devis_id not in dv.index or dv.at[devis_id, "statut"] != "Validé":
+        return "Ce contrat n'est pas validé."
+    solde = round(100 - acompte - inter, 2)
+    if acompte < 0 or inter < 0 or solde < 0:
+        return "Les pourcentages doivent être positifs et ne pas dépasser 100 % au total."
+    total = float(dv.at[devis_id, "prix_ttc"])
+    ech = d["echeances"][d["echeances"]["devis_id"] == devis_id]
+    inconnues = set(ech["libelle"]) - set(LIBELLES_ECHEANCES)
+    if inconnues:
+        return "Cet échéancier a été personnalisé (" + ", ".join(sorted(inconnues)) + ") : modifiez-le échéance par échéance."
+    cible = dict(zip(LIBELLES_ECHEANCES, [acompte, inter, solde]))
+    facturees = echeances_facturees(d, devis_id)
+    existantes = {r["libelle"]: r for _, r in ech.iterrows()}
+    montants: dict[str, float] = {}
+    for lib in LIBELLES_ECHEANCES:
+        ligne = existantes.get(lib)
+        if ligne is not None and ligne["id"] in facturees:
+            pct_actuel = float(ligne["montant"]) / total * 100 if total else 0.0
+            if abs(pct_actuel - cible[lib]) > 0.05:
+                return f"« {lib} » est déjà facturé ({pct_actuel:.1f} %) : son pourcentage est verrouillé."
+            montants[lib] = float(ligne["montant"])
+        else:
+            montants[lib] = float(round(total * cible[lib] / 100))
+    libres = [lib for lib in reversed(LIBELLES_ECHEANCES) if existantes.get(lib) is None or existantes[lib]["id"] not in facturees]
+    reste = total - sum(montants.values())
+    absorbant = next((lib for lib in libres if cible[lib] > 0), None)
+    if absorbant is None and abs(reste) > 1:
+        return "Les échéances déjà facturées ne laissent aucune marge de répartition : vérifiez les pourcentages."
+    if absorbant is not None:
+        montants[absorbant] += reste
+    ch = d["chantiers"][d["chantiers"]["devis_id"] == devis_id]
+    debut = ch.iloc[0]["date_debut"] if len(ch) and pd.notna(ch.iloc[0]["date_debut"]) else pd.Timestamp(date.today())
+    fin = ch.iloc[0]["date_fin_prevue"] if len(ch) and pd.notna(ch.iloc[0]["date_fin_prevue"]) else debut
+    dates = {"Acompte": debut, "Situation intermédiaire": debut + (fin - debut) / 2, "Solde à la réception": fin}
+    for lib in LIBELLES_ECHEANCES:
+        ligne = existantes.get(lib)
+        if montants[lib] > 0:
+            if ligne is not None:
+                maj(d, "echeances", ligne["id"], {"montant": montants[lib]})
+            else:
+                ajouter(d, "echeances", "EC", {"devis_id": devis_id, "libelle": lib, "montant": montants[lib], "date_echeance": pd.Timestamp(dates[lib]).normalize()})
+        elif ligne is not None:
+            supprimer(d, "echeances", ligne["id"])
+    maj(d, "devis", devis_id, {"conditions_paiement": conditions_texte(acompte, inter), "conditions_date": accord_le, "conditions_notes": str(note)[:300]})
+    return ""
+
+
+# ---------------------------------------------------------------- intervenants externes : périmètre strictement limité
+def membre_courant(data: dict) -> str:
+    """Identifiant du membre d'équipe lié au compte connecté (intervenant externe)."""
+    if est_demo():
+        eq = data["equipe"]
+        ext = eq[eq["type"] == "Externe"]
+        return str(st.session_state.get("membre_demo") or (ext.iloc[0]["id"] if len(ext) else ""))
+    return str(utilisateur_courant().get("membre_id") or "")
+
+
+def est_externe() -> bool:
+    return utilisateur_courant()["role"] == ROLE_EXTERNE
+
+
+def projets_du_membre(data: dict, membre: str) -> set[str]:
+    a = data["affectations"]
+    return set(a[(a["membre_id"] == membre) & (a["membre_id"] != "")]["chantier_id"]) if membre else set()
+
+
+TABLES_EXTERNES = {"chantiers", "taches", "documents", "phases", "jalons", "journal_chantier", "risques", "ordres_service", "receptions", "photos", "avancements"}
+
+
+def perimetre_externe(data: dict) -> dict:
+    """Données visibles d'un intervenant externe : UNIQUEMENT les projets qui lui sont affectés, jamais les finances, clients ou contrats.
+
+    Toute autre table est renvoyée vide : même un oubli dans une page ne peut rien révéler."""
+    if not est_externe():
+        return data
+    mes = projets_du_membre(data, membre_courant(data))
+    vide = tables_vides()
+    sortie = {t: vide[t] for t in SCHEMA}
+    for t in TABLES_EXTERNES:
+        df = data[t]
+        sortie[t] = df[df["id"].isin(mes)].reset_index(drop=True) if t == "chantiers" else df[df["chantier_id"].isin(mes)].reset_index(drop=True)
+    sortie["documents"] = sortie["documents"][sortie["documents"]["visible_externe"] == "oui"].reset_index(drop=True)
+    ch = sortie["chantiers"].copy()
+    ch["observations"] = ""  # notes internes du cabinet
+    sortie["chantiers"] = ch
+    sortie["taches"] = sortie["taches"][sortie["taches"]["responsable"].isin(
+        set(data["equipe"].loc[data["equipe"]["id"] == membre_courant(data), "nom"]))].reset_index(drop=True)
+    sortie["affectations"] = data["affectations"][data["affectations"]["membre_id"] == membre_courant(data)].reset_index(drop=True)
+    return sortie
+
+
+# ---------------------------------------------------------------- ESPACE INTERVENANT EXTERNE (lecture seule)
+def entete_externe(titre: str, sous_titre: str, data: dict) -> None:
+    entete_page(titre, sous_titre, data)
+    aff = data["affectations"]
+    if aff.empty:
+        st.info("Aucun projet ne vous est encore affecté. Le cabinet vous donnera accès aux projets qui vous concernent.")
+    else:
+        st.caption("Accès limité aux projets qui vous sont affectés par le cabinet. Consultation uniquement.")
+
+
+def page_fiche_projet_externe() -> None:
+    """Fiche projet vue par un intervenant externe : technique uniquement, jamais de montants, de client ni de contrat."""
+    data = perimetre_externe(charger())
+    entete_externe("Fiche projet", "Projets qui vous sont affectés", data)
+    ch = suivi_chantiers(data)
+    if ch.empty:
+        return
+    noms = ch.set_index("id")["nom"]
+    cid = st.selectbox("Projet", list(noms.index), format_func=lambda i: f"{i} | {noms[i]}", key="fiche_ext")
+    c = ch[ch["id"] == cid].iloc[0]
+    aff = data["affectations"]
+    fonction = aff[aff["chantier_id"] == cid]["fonction"].iloc[0] if (aff["chantier_id"] == cid).any() else ""
+    st.caption(f"{'Études' if c['nature'] == 'Études' else 'Chantier'} · {c['localisation'] or 'Lieu non renseigné'} · Début {c['date_debut']:%d/%m/%Y} · "
+               f"Fin prévue {c['date_fin_prevue']:%d/%m/%Y}" + (f" · Votre fonction : {fonction}" if fonction else ""))
+    g = lambda t: data[t][data[t]["chantier_id"] == cid]
+    t1, t2, t3, t4, t5, t6, t7 = st.tabs(["Synthèse", "Phases", "Jalons", "Journal", "Ordres de service", "Risques", "Réception"])
+    with t1:
+        k = st.columns(3)
+        libelle_etat, couleur_etat = COULEURS_ETAT[c["etat"]]
+        with k[0]:
+            carte_kpi("🏗️", couleur_etat, "Avancement", f"{c['avancement']:.0f} %", f'<span class="kpi-sous">attendu {c["theorique"]:.0f} % · {libelle_etat}</span>')
+        jl = g("jalons")
+        with k[1]:
+            carte_kpi("🚩", BLEU, "Jalons atteints", f"{int((jl['statut'] == 'Atteint').sum())}/{len(jl)}")
+        with k[2]:
+            carte_kpi("⚠️", ROUGE, "Risques ouverts", str(int((g("risques")["statut"] == "Ouvert").sum())))
+        gantt_phases(g("phases"))
+    with t2:
+        tableau(g("phases").sort_values("ordre"), dates=("date_debut", "date_fin_prevue", "date_fin_reelle"), pourcents=("avancement",),
+                phase="Phase", date_debut="Début", date_fin_prevue="Fin prévue", date_fin_reelle="Fin réelle", avancement="Avancement", statut="Statut")
+    with t3:
+        tableau(jl.sort_values("date_prevue"), dates=("date_prevue", "date_reelle"), libelle="Jalon", date_prevue="Prévu le", date_reelle="Atteint le",
+                statut="Statut", commentaire="Commentaire")
+    with t4:
+        tableau(g("journal_chantier").sort_values("date", ascending=False), dates=("date",), date="Date", meteo="Météo", travaux="Travaux", incidents="Incidents")
+    with t5:
+        tableau(g("ordres_service").sort_values("date", ascending=False), dates=("date",), numero="N°", date="Date", objet="Objet", emis_par="Émis par", statut="Statut")
+    with t6:
+        rk = g("risques")
+        tableau(rk.assign(score=rk["probabilite"] * rk["impact"]).sort_values("score", ascending=False), description="Risque", categorie="Catégorie",
+                score="Score", statut="Statut", mesure="Mesure")
+    with t7:
+        tableau(g("receptions").sort_values("date_prevue"), dates=("date_prevue", "date_reelle"), type="Type", date_prevue="Prévue le", date_reelle="Réalisée le",
+                statut="Statut", reserves="Réserves")
+
+
+def page_taches_externe() -> None:
+    data = perimetre_externe(charger())
+    entete_externe("Tâches", "Les tâches qui vous sont confiées", data)
+    tk = data["taches"]
+    noms_ch = data["chantiers"].set_index("id")["nom"]
+    vue = tk.assign(projet=tk["chantier_id"].map(noms_ch).fillna("-")).sort_values("date_echeance")
+    tableau(vue, dates=("date_echeance",), titre="Tâche", projet="Projet", priorite="Priorité", statut="Statut", date_echeance="Échéance", description="Description")
+
+
+def page_documents_externe() -> None:
+    data = perimetre_externe(charger())
+    entete_externe("Documents", "Documents partagés par le cabinet pour vos projets", data)
+    doc = data["documents"]
+    noms_ch = data["chantiers"].set_index("id")["nom"]
+    vue = doc.assign(lieu=doc["chantier_id"].map(noms_ch).fillna("-")).sort_values("date", ascending=False)
+    tableau(vue, dates=("date",), id="N°", titre="Document", categorie="Catégorie", lieu="Projet", date="Date")
+    if vue.empty:
+        return
+    m = vue.set_index("id")
+    did = st.selectbox("Ouvrir un document", list(m.index), format_func=lambda i: f"{i} | {m.at[i, 'titre']}", key="doc_ext_sel")
+    d = m.loc[did]
+    chemin = dossier_documents() / Path(d["fichier"]).name if d["fichier"] else None
+    if chemin and chemin.is_file():
+        st.download_button("⬇️ Télécharger", chemin.read_bytes(), Path(d["fichier"]).name, key=f"dl_doc_ext_{did}")
+    else:
+        st.info("Fichier non disponible.")
+
+
+# =============================================================================
 # 9. PAGE : DEVIS & CONTRATS
 # =============================================================================
 def _ajouter_type_projet(cle_input: str, options_actuelles: list[str]) -> None:
@@ -3665,6 +3973,101 @@ def _ajouter_type_projet(cle_input: str, options_actuelles: list[str]) -> None:
     st.session_state["nonce"] = st.session_state.get("nonce", 0) + 1
 
 
+def honoraires_devis(data: dict, devis_id: str) -> pd.DataFrame:
+    h = data["honoraires"]
+    return h[h["devis_id"] == devis_id].reset_index(drop=True)
+
+
+def lignes_client_honoraires(lignes: pd.DataFrame, devis) -> list[tuple[str, float]]:
+    """Lignes présentées au client : chaque prestation avec sa part de frais généraux et de marge (jamais le coût interne).
+    Le total est exactement le prix HT du devis (l'arrondi est reporté sur la ligne la plus importante)."""
+    if lignes.empty:
+        return []
+    k = (1 + float(devis["frais_generaux_pct"]) / 100) * (1 + float(devis["marge_pct"]) / 100)
+    sorties = []
+    for _, r in lignes.iterrows():
+        nom = r["prestation"] + (f" : {r['libelle']}" if r["libelle"] else "")
+        sorties.append([nom, float(round(float(r["montant"]) * (1.0 if r["debours"] == "oui" else k))), r["debours"] == "oui"])
+    ecart = round(float(devis["prix_ht"])) - sum(x[1] for x in sorties)
+    candidats = [x for x in sorties if not x[2]] or sorties
+    max(candidats, key=lambda x: x[1])[1] += ecart
+    return [(n, m) for n, m, _ in sorties]
+
+
+def formulaire_devis_honoraires(data: dict, client_id: str) -> None:
+    """Devis d'études : honoraires par prestation, frais généraux, marge, autres frais et TVA facultative."""
+    st.caption("Cochez les prestations demandées : un client peut ne commander qu'une seule étude. Les frais de permis sont des débours "
+               "refacturés au réel (sans marge, sauf si vous l'indiquez).")
+    objet = st.text_input("Objet du devis *", key=cle("dh_objet"), placeholder="Ex. : Étude architecturale et étude de sol, villa R+1")
+    st.markdown("**Honoraires par prestation**")
+    lignes: list[tuple[str, str, float]] = []
+    # prestations ajoutées par les utilisateurs : mémorisées avec les devis déjà enregistrés + celles créées pendant cette saisie
+    deja = [x for x in data["honoraires"]["prestation"].unique() if x and x not in PRESTATIONS_HONORAIRES and x != PRESTATION_AUTRES]
+    perso = st.session_state.setdefault("dh_perso", [])
+    disponibles = list(dict.fromkeys(list(PRESTATIONS_HONORAIRES) + sorted(deja) + perso))
+    for i, prest in enumerate(disponibles):
+        a, b = st.columns([2.4, 1.3], vertical_alignment="center")
+        inclure = a.checkbox(prest + (" (débours)" if prest == PRESTATION_PERMIS else ""), key=cle(f"dh_inc_{zlib.crc32(prest.encode())}"))
+        montant = b.number_input(f"Montant ({DEVISE})", min_value=0, step=25000, key=cle(f"dh_mt_{zlib.crc32(prest.encode())}"), disabled=not inclure, label_visibility="collapsed")
+        if inclure and montant > 0:
+            lignes.append((prest, "", float(montant)))
+    with st.expander("➕ Une prestation manque dans la liste ? Ajoutez-la"):
+        n1, n2 = st.columns([3, 1], vertical_alignment="bottom")
+        nouvelle_prest = n1.text_input("Nom de la nouvelle prestation", key=cle("dh_nouvelle"), max_chars=60, placeholder="Ex. : Topographie, Assistance au maître d'ouvrage")
+        if n2.button("Ajouter à la liste", key=cle("dh_ajout")):
+            nom_p = espaces(nouvelle_prest)
+            if len(nom_p) < 3 or not re.fullmatch(r"[^\W\d_][\w '’().,/&\-]{2,59}", nom_p):
+                st.error("Nom de prestation invalide (3 à 60 caractères, commencez par une lettre).")
+            elif nom_p.lower() in {x.lower() for x in disponibles} | {PRESTATION_AUTRES.lower()}:
+                st.error("Cette prestation existe déjà dans la liste.")
+            elif not ecriture_autorisee(["honoraires"]):
+                st.error("Votre rôle ne permet pas cette modification.")
+            else:
+                perso.append(nom_p)
+                st.rerun()
+        st.caption("Une prestation ajoutée reste proposée ensuite dans tous les nouveaux devis d'honoraires dès que le premier devis qui l'utilise est enregistré.")
+    a, b = st.columns([2.4, 1.3], vertical_alignment="center")
+    autre_lib = a.text_input("Autres frais (précisez, facultatif)", key=cle("dh_autre_lib"), placeholder="Ex. : Déplacements, reprographie", max_chars=80)
+    autre_mt = b.number_input(f"Autres frais ({DEVISE})", min_value=0, step=10000, key=cle("dh_autre_mt"), label_visibility="collapsed")
+    if autre_mt > 0 and espaces(autre_lib):
+        lignes.append((PRESTATION_AUTRES, espaces(autre_lib)[:80], float(autre_mt)))
+    a, b, c = st.columns(3)
+    fg = a.number_input("Frais généraux (%)", 0.0, 100.0, float(PARAM["frais_generaux"]), key=cle("dh_fg"))
+    marge = b.number_input("Marge sur coût de revient (%)", 0.0, 200.0, float(PARAM["marge"]), key=cle("dh_marge"))
+    assujetti = c.toggle("Client soumis à la TVA", value=True, key=cle("dh_assujetti"), help="Désactivez pour un client non assujetti : le prix est alors net de TVA.")
+    tva = st.number_input("Taux de TVA (%)", 0.0, 50.0, float(PARAM["tva"]), key=cle("dh_tva")) if assujetti else 0.0
+    permis_avec_marge = False
+    if any(x[0] == PRESTATION_PERMIS for x in lignes):
+        permis_avec_marge = st.checkbox("Appliquer aussi les frais généraux et la marge aux frais de permis", key=cle("dh_permis_marge"))
+    paires = [(x[0], x[2]) for x in lignes]
+    honoraires, debours, cout, ht, ttc = calculer_honoraires(paires, fg, marge, tva, permis_avec_marge)
+    k = st.columns(5)
+    k[0].metric("Honoraires (coût)", court(honoraires), help=fcfa(honoraires), border=True)
+    k[1].metric("Frais de permis", court(debours), help=fcfa(debours), border=True)
+    k[2].metric("Marge", court(ht - cout), help=fcfa(ht - cout), border=True)
+    k[3].metric("Prix HT", court(ht), help=fcfa(ht), border=True)
+    k[4].metric("Prix TTC" if assujetti else "Net à payer", court(ttc), help=fcfa(ttc), border=True)
+    st.caption(("Prix TTC" if assujetti else "Net à payer (client non assujetti à la TVA)") + f" : **{fcfa(ttc)}**")
+    if st.button("Enregistrer le devis d'honoraires", type="primary", key=cle("dh_save")):
+        if not espaces(objet):
+            st.error("Renseignez l'objet du devis.")
+        elif not lignes:
+            st.error("Cochez au moins une prestation avec un montant.")
+        else:
+            ligne = {"client_id": client_id, "date_devis": date.today(), "objet": espaces(objet)[:160], "type_projet": "Études et honoraires",
+                     "materiaux": 0, "main_oeuvre": 0, "equipement": 0, "sous_traitance": 0, "frais_generaux_pct": fg, "marge_pct": marge,
+                     "tva_pct": tva, "cout_revient": cout, "prix_ht": ht, "prix_ttc": ttc, "statut": "En attente", "nature": "Études"}
+
+            def creer(d):
+                did = ajouter(d, "devis", "DV", ligne)
+                for prest, lib, mt in lignes:
+                    ajouter(d, "honoraires", "HN", {"devis_id": did, "prestation": prest, "libelle": lib, "montant": mt,
+                                                    "debours": "oui" if prest == PRESTATION_PERMIS and not permis_avec_marge else "non"})
+                return ["devis", "honoraires"]
+            modifier(creer, action=f"Devis d'honoraires créé : {espaces(objet)[:60]}")
+            flash("Devis d'honoraires enregistré avec le statut « En attente ».")
+
+
 def page_devis() -> None:
     data = charger()
     cl, dv = data["clients"], data["devis"]
@@ -3678,7 +4081,7 @@ def page_devis() -> None:
         vue = dv[dv["statut"].isin(filtre)] if filtre else dv
         vue = vue.assign(client=vue["client_id"].map(noms)).sort_values("date_devis", ascending=False)
         tableau(vue, montants=("cout_revient", "prix_ht", "prix_ttc"), dates=("date_devis",),
-                id="N°", date_devis="Date", client="Client", objet="Objet", cout_revient="Coût de revient",
+                id="N°", date_devis="Date", client="Client", objet="Objet", nature="Nature", cout_revient="Coût de revient",
                 prix_ht="Prix HT", prix_ttc="Prix TTC", statut="Statut")
 
     with nouveau:
@@ -3687,61 +4090,65 @@ def page_devis() -> None:
         else:
             a, b = st.columns(2)
             client_id = a.selectbox("Client", list(noms.index), format_func=lambda i: f"{noms[i]} ({i})", key=cle("dv_client"))
+            nature_sel = st.radio("Nature du devis", ["Travaux (chantier)", "Honoraires (études)"], horizontal=True, key=cle("dv_nature"),
+                                  help="Deux devis distincts : les travaux (coûts directs) et les études (honoraires). Un même client peut avoir les deux.")
+            if nature_sel.startswith("Honoraires"):
+                formulaire_devis_honoraires(data, client_id)
+            else:
+                st.session_state.setdefault("types_projet_ajoutes", [])
+                pending_type = st.session_state.pop("dv_type_sel_pending", None)
+                if pending_type in types_dispos:
+                    st.session_state["dv_type_sel"] = pending_type
+                elif "dv_type_sel" in st.session_state and st.session_state["dv_type_sel"] not in types_dispos:
+                    st.session_state["dv_type_sel"] = types_dispos[0]
 
-            st.session_state.setdefault("types_projet_ajoutes", [])
-            pending_type = st.session_state.pop("dv_type_sel_pending", None)
-            if pending_type in types_dispos:
-                st.session_state["dv_type_sel"] = pending_type
-            elif "dv_type_sel" in st.session_state and st.session_state["dv_type_sel"] not in types_dispos:
-                st.session_state["dv_type_sel"] = types_dispos[0]
+                type_p = b.selectbox("Type de projet", types_dispos, key="dv_type_sel")
+                with st.expander("Ajouter un nouveau type de projet"):
+                    col_ajout, col_btn = st.columns([3, 1])
+                    cle_input_type = cle("nouveau_type_projet")
+                    col_ajout.text_input(
+                        "Nouveau type de projet",
+                        placeholder="Ex. : Hangar, Clôture, R+2...",
+                        key=cle_input_type,
+                    )
+                    col_btn.button(
+                        "Ajouter",
+                        key=cle("btn_ajouter_type"),
+                        on_click=_ajouter_type_projet,
+                        args=(cle_input_type, types_dispos),
+                    )
+                    feedback = st.session_state.pop("dv_type_feedback", None)
+                    if feedback:
+                        niveau, message = feedback
+                        getattr(st, niveau)(message)
 
-            type_p = b.selectbox("Type de projet", types_dispos, key="dv_type_sel")
-            with st.expander("Ajouter un nouveau type de projet"):
-                col_ajout, col_btn = st.columns([3, 1])
-                cle_input_type = cle("nouveau_type_projet")
-                col_ajout.text_input(
-                    "Nouveau type de projet",
-                    placeholder="Ex. : Hangar, Clôture, R+2...",
-                    key=cle_input_type,
-                )
-                col_btn.button(
-                    "Ajouter",
-                    key=cle("btn_ajouter_type"),
-                    on_click=_ajouter_type_projet,
-                    args=(cle_input_type, types_dispos),
-                )
-                feedback = st.session_state.pop("dv_type_feedback", None)
-                if feedback:
-                    niveau, message = feedback
-                    getattr(st, niveau)(message)
-
-            objet = st.text_input("Objet du devis *", key=cle("dv_objet"))
-            st.markdown("**Coûts directs estimés**")
-            cols = st.columns(4)
-            couts = {champ: cols[i].number_input(f"{titre} ({DEVISE})", min_value=0, step=50000, key=cle("dv_" + champ))
-                     for i, (champ, titre) in enumerate([("materiaux", "Matériaux"), ("main_oeuvre", "Main-d'oeuvre"),
-                                                         ("equipement", "Équipement"), ("sous_traitance", "Sous-traitance")])}
-            a, b, c = st.columns(3)
-            fg = a.number_input("Frais généraux (%)", 0.0, 100.0, float(PARAM["frais_generaux"]), key=cle("dv_fg"))
-            marge = b.number_input("Marge sur coût de revient (%)", 0.0, 200.0, float(PARAM["marge"]), key=cle("dv_marge"))
-            tva = c.number_input("TVA (%)", 0.0, 50.0, float(PARAM["tva"]), key=cle("dv_tva"))
-            cout, ht, ttc = calculer_prix(**couts, frais_generaux_pct=fg, marge_pct=marge, tva_pct=tva)
-            a, b, c, d = st.columns(4)
-            a.metric("Coût de revient", court(cout), help=fcfa(cout), border=True)
-            b.metric("Marge", court(ht - cout), help=fcfa(ht - cout), border=True)
-            c.metric("Prix HT", court(ht), help=fcfa(ht), border=True)
-            d.metric("Prix final TTC", court(ttc), help=fcfa(ttc), border=True)
-            st.caption(f"Prix final TTC : **{fcfa(ttc)}**")
-            if st.button("Enregistrer le devis", type="primary", key=cle("dv_save")):
-                if not objet.strip() or cout <= 0:
-                    st.error("Renseignez l'objet et au moins un coût.")
-                else:
-                    ligne = {"client_id": client_id, "date_devis": date.today(), "objet": objet,
-                             "type_projet": type_p, **couts, "frais_generaux_pct": fg, "marge_pct": marge,
-                             "tva_pct": tva, "cout_revient": cout, "prix_ht": ht, "prix_ttc": ttc,
-                             "statut": "En attente"}
-                    modifier(lambda d: ajouter(d, "devis", "DV", ligne) and ["devis"])
-                    flash("Devis enregistré avec le statut « En attente ».")
+                objet = st.text_input("Objet du devis *", key=cle("dv_objet"))
+                st.markdown("**Coûts directs estimés**")
+                cols = st.columns(4)
+                couts = {champ: cols[i].number_input(f"{titre} ({DEVISE})", min_value=0, step=50000, key=cle("dv_" + champ))
+                         for i, (champ, titre) in enumerate([("materiaux", "Matériaux"), ("main_oeuvre", "Main-d'oeuvre"),
+                                                             ("equipement", "Équipement"), ("sous_traitance", "Sous-traitance")])}
+                a, b, c = st.columns(3)
+                fg = a.number_input("Frais généraux (%)", 0.0, 100.0, float(PARAM["frais_generaux"]), key=cle("dv_fg"))
+                marge = b.number_input("Marge sur coût de revient (%)", 0.0, 200.0, float(PARAM["marge"]), key=cle("dv_marge"))
+                tva = c.number_input("TVA (%)", 0.0, 50.0, float(PARAM["tva"]), key=cle("dv_tva"))
+                cout, ht, ttc = calculer_prix(**couts, frais_generaux_pct=fg, marge_pct=marge, tva_pct=tva)
+                a, b, c, d = st.columns(4)
+                a.metric("Coût de revient", court(cout), help=fcfa(cout), border=True)
+                b.metric("Marge", court(ht - cout), help=fcfa(ht - cout), border=True)
+                c.metric("Prix HT", court(ht), help=fcfa(ht), border=True)
+                d.metric("Prix final TTC", court(ttc), help=fcfa(ttc), border=True)
+                st.caption(f"Prix final TTC : **{fcfa(ttc)}**")
+                if st.button("Enregistrer le devis", type="primary", key=cle("dv_save")):
+                    if not objet.strip() or cout <= 0:
+                        st.error("Renseignez l'objet et au moins un coût.")
+                    else:
+                        ligne = {"client_id": client_id, "date_devis": date.today(), "objet": objet,
+                                 "type_projet": type_p, **couts, "frais_generaux_pct": fg, "marge_pct": marge,
+                                 "tva_pct": tva, "cout_revient": cout, "prix_ht": ht, "prix_ttc": ttc,
+                                 "statut": "En attente"}
+                        modifier(lambda d: ajouter(d, "devis", "DV", ligne) and ["devis"])
+                        flash("Devis enregistré avec le statut « En attente ».")
 
     with recherche:
         if dv.empty:
@@ -3789,7 +4196,7 @@ def page_devis() -> None:
             res = res.sort_values("date_devis", ascending=False)
             st.caption(f"{len(res)} devis trouvé(s)")
             tableau(res, montants=("cout_revient", "prix_ht", "prix_ttc"), dates=("date_devis",),
-                    id="N°", date_devis="Date", client="Client", objet="Objet", type_projet="Type",
+                    id="N°", date_devis="Date", client="Client", objet="Objet", nature="Nature", type_projet="Type",
                     prix_ht="Prix HT", prix_ttc="Prix TTC", statut="Statut")
 
     with gerer:
@@ -3802,8 +4209,13 @@ def page_devis() -> None:
         devis = dv[dv["id"] == ident].iloc[0]
         client = cl[cl["id"] == devis["client_id"]]
         st.write(f"Montant TTC : **{fcfa(devis['prix_ttc'])}** (statut : {devis['statut']})")
+        if nature_du_devis(devis) == "Études":
+            st.caption("Devis d'honoraires (études). Détail interne : montants avant frais généraux et marge.")
+            tableau(honoraires_devis(data, ident)[["prestation", "libelle", "montant"]], montants=("montant",), prestation="Prestation", libelle="Précision", montant="Montant (coût)")
+        if devis["conditions_paiement"]:
+            st.caption(f"Conditions de paiement : {devis['conditions_paiement']}")
         if not client.empty:
-            st.download_button("Télécharger le devis en PDF", pdf_devis(devis, client.iloc[0]),
+            st.download_button("Télécharger le devis en PDF", pdf_devis(devis, client.iloc[0], lignes_client_honoraires(honoraires_devis(data, ident), devis)),
                                f"{ident}.pdf", "application/pdf")
         if devis["statut"] != "En attente":
             return
@@ -3812,7 +4224,7 @@ def page_devis() -> None:
         if len(dec):
             x = dec.iloc[0]
             st.warning(f"Le client a accepté ce devis en ligne le {x['date']:%d/%m/%Y}" + (f" : « {x['commentaire']} »" if x["commentaire"] else "")
-                       + ". Confirmez le contrat ci-dessous (responsable, début du chantier, acomptes).")
+                       + ". Confirmez le contrat ci-dessous (responsable, début du projet, acomptes).")
         decision = st.radio("Décision du client", ["Validé", "Refusé"], horizontal=True, key=cle("decision"))
         if decision == "Refusé":
             ch_motif = champ_modalite(st, "Motif du refus", "motif_refus", data, key="motif")
@@ -3823,37 +4235,44 @@ def page_devis() -> None:
                 modifier(refuser)
                 flash("Refus enregistré.")
         else:
-            st.markdown("La validation crée le **contrat**, le **chantier** et l'**échéancier**.")
+            st.markdown("La validation crée le **contrat**, le **projet** et l'**échéancier**.")
             a, b, c = st.columns(3)
-            debut = a.date_input("Début du chantier", date.today(), key=cle("debut"), format="DD/MM/YYYY")
+            debut = a.date_input("Début du projet", date.today(), key=cle("debut"), format="DD/MM/YYYY")
             duree = b.number_input("Durée prévue (jours)", 1, 2000, 120, key=cle("duree"))
-            resp = choix_responsable(c, "Responsable *", data, "", key=cle("resp"), vide=True)
+            resp = choix_responsable(c, "Responsable *", data, "", key=cle("resp"), vide=True, internes_seulement=True)
             a, b, c = st.columns(3)
-            acompte = a.number_input("Acompte (%)", 0, 100, int(PARAM["acompte"]), key=cle("acompte"))
-            inter = b.number_input("Intermédiaire (%)", 0, 100, int(PARAM["intermediaire"]), key=cle("inter"))
-            c.metric("Solde à la réception", f"{100 - acompte - inter} %")
+            etudes = nature_du_devis(devis) == "Études"
+            def_a, def_i = (50.0, 0.0) if etudes else (float(PARAM["acompte"]), float(PARAM["intermediaire"]))
+            peut_fixer = autorise("projet.conditions_paiement")
+            acompte = a.number_input("Acompte (%)", 0.0, 100.0, def_a, step=5.0, format="%.1f", key=cle(f"acompte_{ident}"), disabled=not peut_fixer)
+            inter = b.number_input("Intermédiaire (%)", 0.0, 100.0, def_i, step=5.0, format="%.1f", key=cle(f"inter_{ident}"), disabled=not peut_fixer)
+            c.metric("Solde à la réception", f"{100 - acompte - inter:g} %")
+            if not peut_fixer:
+                st.caption("Les pourcentages négociés avec le client sont fixés par l'administrateur (valeurs par défaut appliquées ici).")
             if st.button("Valider le contrat", type="primary", key=cle("valider")):
                 if acompte + inter > 100:
                     st.error("Acompte et intermédiaire dépassent 100 %.")
                 elif not resp.strip():
-                    st.error("Indiquez le responsable du chantier.")
+                    st.error("Indiquez le responsable du projet.")
                 else:
                     def valider(d):
                         actuel = d["devis"].set_index("id").at[ident, "statut"]
                         if actuel != "En attente":  # déjà traité par un autre utilisateur
                             return []
                         fin = debut + timedelta(days=int(duree))
-                        maj(d, "devis", ident, {"statut": "Validé", "date_decision": date.today()})
+                        a_eff, i_eff = (acompte, inter) if autorise("projet.conditions_paiement") else (def_a, def_i)  # contrôle côté serveur
+                        maj(d, "devis", ident, {"statut": "Validé", "date_decision": date.today(),
+                                                "conditions_paiement": conditions_texte(a_eff, i_eff), "conditions_date": date.today()})
                         ville = client.iloc[0]["ville"] if not client.empty else ""
                         ajouter(d, "chantiers", "CH", {"devis_id": ident, "nom": devis["objet"], "localisation": ville,
                                                        "responsable": resp, "date_debut": debut,
-                                                       "date_fin_prevue": fin, "avancement": 0})
-                        for libelle, montant, quand in echeancier_type(devis["prix_ttc"], debut, fin, acompte, inter):
+                                                       "date_fin_prevue": fin, "avancement": 0, "nature": "Études" if etudes else "Travaux"})
+                        for libelle, montant, quand in echeancier_type(devis["prix_ttc"], debut, fin, a_eff, i_eff):
                             ajouter(d, "echeances", "EC", {"devis_id": ident, "libelle": libelle,
                                                            "montant": montant, "date_echeance": quand})
                         return ["devis", "chantiers", "echeances"] + (["decisions_devis"] if clore_decisions(d, ident) else [])
                     modifier(valider)
-                    flash("Contrat validé : chantier et échéancier créés.")
+                    flash("Contrat validé : projet et échéancier créés.")
 
 
 # =============================================================================
@@ -3861,27 +4280,27 @@ def page_devis() -> None:
 # =============================================================================
 def page_chantiers() -> None:
     data = charger()
-    entete_page("Suivi des chantiers", "Planning, avancement et alertes")
+    entete_page("Suivi des projets", "Planning, avancement et alertes")
     ch = suivi_chantiers(data)
     if ch.empty:
-        st.info("Un chantier est créé automatiquement quand un devis est validé.")
+        st.info("Un projet est créé automatiquement quand un devis est validé.")
         return
 
     cols = st.columns(4)
     for col, etat in zip(cols, ["Dans les délais", "À risque", "En retard", "Terminé"]):
         col.metric(etat, int((ch["etat"] == etat).sum()), border=True)
     st.caption("« À risque » : l'avancement réel a plus de 20 points de retard sur le calendrier.")
-    with st.expander("Planning des chantiers (diagramme de Gantt)", expanded=True):
+    with st.expander("Planning des projets (diagramme de Gantt)", expanded=True):
         planning_gantt(ch)
     pb = [a for a in alertes(data) if a["page"] in ("chantiers", "finance") and a["niveau"] != "info"]
     if pb:
-        with st.expander(f"Alertes chantiers ({len(pb)})"):
+        with st.expander(f"Alertes projets ({len(pb)})"):
             for x in pb[:15]:
                 st.markdown(f"{'🔴' if x['niveau'] == 'critique' else '🟠'} **{x['titre']}** : {x['detail']}")
 
-    with st.expander("Recherche intelligente (N° chantier, date début, date fin)", expanded=False):
+    with st.expander("Recherche intelligente (N° projet, date début, date fin)", expanded=False):
         r1, r2, r3 = st.columns(3)
-        rech_num_ch = r1.text_input("Numéro de chantier", placeholder="Ex. : CH-0001", key="rech_ch_num")
+        rech_num_ch = r1.text_input("Numéro de projet", placeholder="Ex. : CH-0001", key="rech_ch_num")
         rech_texte_ch = r2.text_input("Nom / lieu / responsable", placeholder="Recherche libre", key="rech_ch_texte")
         type_fin = r3.selectbox("Colonne de date de fin", ["Fin prévue", "Fin réelle"], key="rech_ch_type_fin")
 
@@ -3918,14 +4337,14 @@ def page_chantiers() -> None:
     if fin_max is not None:
         vue = vue[vue[col_fin].notna() & (vue[col_fin].dt.date <= fin_max)]
 
-    st.caption(f"{len(vue)} chantier(s) affiché(s)")
+    st.caption(f"{len(vue)} projet(s) affiché(s)")
     tableau(vue.sort_values("date_fin_prevue"), pourcents=("avancement", "theorique"),
-            dates=("date_debut", "date_fin_prevue"), id="N°", nom="Chantier", responsable="Responsable",
+            dates=("date_debut", "date_fin_prevue"), id="N°", nom="Projet", responsable="Responsable",
             date_debut="Début", date_fin_prevue="Fin prévue", avancement="Réel", theorique="Attendu", etat="État")
 
-    st.subheader("Mettre à jour un chantier")
+    st.subheader("Mettre à jour un projet")
     noms = ch.set_index("id")["nom"]
-    ident = st.selectbox("Chantier", list(noms.index), format_func=lambda i: f"{i} | {noms[i]}", key="maj_chantier")
+    ident = st.selectbox("Projet", list(noms.index), format_func=lambda i: f"{i} | {noms[i]}", key="maj_chantier")
     c = ch[ch["id"] == ident].iloc[0]
     budget = data["devis"].set_index("id")["cout_revient"].get(c["devis_id"], 0)
 
@@ -3936,7 +4355,7 @@ def page_chantiers() -> None:
         if c["responsable"] and c["responsable"] not in noms_equipe(data):
             b.caption("Le responsable actuel ne figure pas dans l'équipe : choisissez un membre.")
         fin = a.date_input("Fin prévue", c["date_fin_prevue"].date(), format="DD/MM/YYYY")
-        b.text_input("Dépenses constatées (calculées)", fcfa(c["depenses"]), disabled=True, help="Somme des dépenses payées et engagées du chantier : à saisir dans Finance > Dépenses.")
+        b.text_input("Dépenses constatées (calculées)", fcfa(c["depenses"]), disabled=True, help="Somme des dépenses payées et engagées du projet : à saisir dans États financiers > Dépenses.")
         obs = st.text_area("Observations", c["observations"])
         if st.form_submit_button("Enregistrer", type="primary"):
             reelle = None
@@ -3951,8 +4370,8 @@ def page_chantiers() -> None:
                     ajouter(d, "avancements", "AV", {"chantier_id": ident, "date": date.today(), "avancement": avancement})
                     return ["chantiers", "avancements"]
                 return ["chantiers"]
-            modifier(enregistrer, action=f"Chantier {ident} mis à jour ({avancement} %)")
-            flash("Chantier mis à jour.")
+            modifier(enregistrer, action=f"Projet {ident} mis à jour ({avancement} %)")
+            flash("Projet mis à jour.")
 
     if budget:
         conso = c["depenses"] / budget * 100
@@ -3998,7 +4417,7 @@ def ecrire_photo(chantier_id: str, contenu: bytes, extension: str) -> str:
 
 
 def section_photos(data: dict, ident: str) -> None:
-    st.subheader(f"Photos du chantier {ident}")
+    st.subheader(f"Photos du projet {ident}")
     compteur = f"essai_{ident}"  # changer ce nombre vide l'appareil photo
     essai = st.session_state.get(compteur, 0)
 
@@ -4251,7 +4670,7 @@ def page_marketing() -> None:
 def planning_gantt(ch: pd.DataFrame) -> None:
     vue = ch[ch["etat"] != "Terminé"].sort_values("date_debut").head(25)
     if vue.empty:
-        st.info("Aucun chantier en cours.")
+        st.info("Aucun projet en cours.")
         return
     couleurs = {"Dans les délais": BLEU, "À risque": JAUNE, "En retard": ROUGE, "À venir": GRIS}
     etiquettes = [f"{r['id']} · {r['nom'][:30]}" for _, r in vue.iterrows()]
@@ -4270,7 +4689,7 @@ def planning_gantt(ch: pd.DataFrame) -> None:
     fig.update_layout(barmode="overlay")
     fig.update_yaxes(autorange="reversed")
     fig.update_xaxes(type="date")
-    graphique(fig, "Planning des chantiers en cours (barre pleine = avancement réel)", 90 + 30 * len(vue))
+    graphique(fig, "Planning des projets en cours (barre pleine = avancement réel)", 90 + 30 * len(vue))
 
 
 def lien_whatsapp(telephone: str, message: str) -> str:
@@ -4426,7 +4845,9 @@ def page_factures() -> None:
     b.metric("Réglé sur factures", court(actives["paye"].sum()), help=fcfa(actives["paye"].sum()), border=True)
     c.metric("Créance restante", court(actives["reste"].sum()), help="Reste dû sur les factures émises", border=True)
     d.metric("Échues impayées", court(retard["reste"].sum()), help=f"{len(retard)} facture(s)", border=True)
-    t1, t2, t3, t4 = st.tabs(["À facturer", "Émettre une facture", "Registre", "Imprimer (PDF)"])
+    admin_cond = autorise("projet.conditions_paiement")
+    onglets = st.tabs(["À facturer", "Émettre une facture", "Registre", "Imprimer (PDF)"] + (["Conditions de paiement"] if admin_cond else []))
+    t1, t2, t3, t4 = onglets[:4]
     dv = data["devis"].set_index("id")
     noms_cl = data["clients"].set_index("id")["nom"]
 
@@ -4565,23 +4986,66 @@ def page_factures() -> None:
                 st.download_button("Télécharger la facture (PDF)", facture_pdf(f, dvr, clr), file_name=f"{f['numero']}.pdf", mime="application/pdf", type="primary")
             else:
                 st.warning("Le contrat de cette facture est introuvable.")
+    if admin_cond:
+        with onglets[4]:
+            onglet_conditions_paiement(data, dv, noms_cl)
+
+
+def onglet_conditions_paiement(data: dict, dv: pd.DataFrame, noms_cl: pd.Series) -> None:
+    """Réservé à l'administrateur : pourcentages d'acompte / intermédiaire / solde négociés projet par projet."""
+    st.markdown("**Fixer les conditions de paiement d'un projet après accord avec le client**")
+    st.caption("Chaque client peut négocier ses propres pourcentages. Les échéances déjà facturées sont verrouillées ; les autres sont recalculées sur le montant TTC du contrat.")
+    valides = dv[dv["statut"] == "Validé"]
+    if valides.empty:
+        st.info("Aucun contrat validé.")
+        return
+    ident = st.selectbox("Projet / contrat", list(valides.index), key=cle("cp_devis"),
+                         format_func=lambda i: f"{i} | {noms_cl.get(valides.at[i, 'client_id'], '?')} | {valides.at[i, 'objet']}")
+    ech = data["echeances"][data["echeances"]["devis_id"] == ident]
+    total = float(valides.at[ident, "prix_ttc"])
+    facturees = echeances_facturees(data, ident)
+    st.write(f"Montant TTC du contrat : **{fcfa(total)}**. Conditions actuelles : {valides.at[ident, 'conditions_paiement'] or 'non renseignées'}")
+    if len(ech):
+        vue = ech.assign(pct=np.where(total > 0, ech["montant"] / (total or 1) * 100, 0.0),
+                         etat=np.where(ech["id"].isin(facturees), "Facturée (verrouillée)", "Modifiable"))
+        tableau(vue[["libelle", "date_echeance", "montant", "pct", "etat"]], montants=("montant",), dates=("date_echeance",), pourcents=("pct",),
+                libelle="Échéance", date_echeance="Prévue le", montant="Montant TTC", pct="%", etat="État")
+    par_defaut = {r["libelle"]: float(r["montant"]) / total * 100 if total else 0.0 for _, r in ech.iterrows()}
+    a, b, c = st.columns(3)
+    acompte = a.number_input("Acompte (%)", 0.0, 100.0, round(par_defaut.get("Acompte", float(PARAM["acompte"])), 1), step=5.0, format="%.1f", key=cle(f"cp_a_{ident}"))
+    inter = b.number_input("Intermédiaire (%)", 0.0, 100.0, round(par_defaut.get("Situation intermédiaire", float(PARAM["intermediaire"])), 1), step=5.0, format="%.1f", key=cle(f"cp_i_{ident}"))
+    c.metric("Solde à la réception", f"{100 - acompte - inter:g} %")
+    a, b = st.columns([1, 2])
+    accord = a.date_input("Accord conclu le", date.today(), key=cle(f"cp_date_{ident}"), format="DD/MM/YYYY")
+    note = b.text_input("Note (facultatif)", key=cle(f"cp_note_{ident}"), max_chars=300, placeholder="Ex. : accord verbal confirmé par e-mail du client")
+    if st.button("Enregistrer les conditions de paiement", type="primary", key=cle("cp_save")):
+        resultat = {"err": ""}
+
+        def appliquer(d):
+            resultat["err"] = appliquer_conditions_paiement(d, ident, float(acompte), float(inter), accord, note)
+            return [] if resultat["err"] else ["devis", "echeances"]
+        modifier(appliquer, action=f"Conditions de paiement fixées pour {ident}", permission="projet.conditions_paiement")
+        if resultat["err"]:
+            st.error(resultat["err"])
+        else:
+            flash(f"Conditions enregistrées pour {ident} : {conditions_texte(acompte, inter)}.")
 
 
 def page_finance() -> None:
     data = charger()
-    entete_page("Finance", "Cycle financier, dépenses, créances, trésorerie, budgets et rentabilité", data)
+    entete_page("États financiers", "Cycle financier, dépenses, créances, trésorerie, budgets et rentabilité", data)
     auj = pd.Timestamp(date.today())
     ch = data["chantiers"]
     dd = depenses_detail(data)
     role = utilisateur_courant()["role"]
-    t1, t2, t3, t4, t5, t6 = st.tabs(["Synthèse", "Dépenses", "Créances", "Trésorerie", "Budgets et engagements", "Rentabilité des chantiers"])
+    t1, t2, t3, t4, t5, t6 = st.tabs(["Synthèse", "Dépenses", "Créances", "Trésorerie", "Budgets et engagements", "Rentabilité des projets"])
 
     with t1:
         cy = cycle_financier(data)
         st.markdown("**Cycle financier**")
         a, b, c, d = st.columns(4)
         a.metric("Devis signé (TTC)", court(cy["devis_signe"]), help="Devis au statut Validé", border=True)
-        b.metric("Contrat engagé (TTC révisé)", court(cy["contrat_engage"]), help="Contrats signés dont le chantier a démarré, avenants signés inclus", border=True)
+        b.metric("Contrat engagé (TTC révisé)", court(cy["contrat_engage"]), help="Contrats signés dont le projet a démarré, avenants signés inclus", border=True)
         c.metric("Facture émise (TTC)", court(cy["facture_emise"]), help="Factures non annulées", border=True)
         d.metric("Encaissement reçu", court(cy["encaissement"]), help="Somme des paiements enregistrés", border=True)
         a, b, c, d = st.columns(4)
@@ -4592,13 +5056,13 @@ def page_finance() -> None:
         with st.expander("Définitions"):
             st.markdown(
                 "- **Devis signé** : devis accepté par le client.\n"
-                "- **Contrat engagé** : devis signé dont le chantier a commencé (montant révisé par les avenants signés).\n"
+                "- **Contrat engagé** : devis signé dont le projet a commencé (montant révisé par les avenants signés).\n"
                 "- **Facture émise** : facture d'acompte, intermédiaire ou de solde non annulée.\n"
                 "- **Encaissement reçu** : argent réellement reçu du client.\n"
                 "- **Créance restante** : montant facturé et non encore payé.\n"
                 "- **Dépense engagée** : achat ou sous-traitance commandé mais pas encore payé.\n"
                 "- **Dépense payée** : sortie d'argent effective (à la date de paiement).\n\n"
-                "Les dépenses d'un chantier ne sont saisies qu'une fois (onglet Dépenses) : le total du chantier est recalculé automatiquement.")
+                "Les dépenses d'un projet ne sont saisies qu'une fois (onglet Dépenses) : le total du projet est recalculé automatiquement.")
         mois = pd.period_range(end=auj.to_period("M"), periods=12, freq="M")
         fm = finance_mensuelle(data, mois)
         situ = situation_paiements(data)
@@ -4629,11 +5093,11 @@ def page_finance() -> None:
 
     with t2:
         noms = ch.set_index("id")["nom"] if not ch.empty else pd.Series(dtype=str)
-        st.caption("Les dépenses ne sont saisies qu'ici : le total de chaque chantier est calculé à partir de ces écritures (payées + engagées).")
+        st.caption("Les dépenses ne sont saisies qu'ici : le total de chaque projet est calculé à partir de ces écritures (payées + engagées).")
         with st.form(cle("form_depense")):
             a, b, c = st.columns(3)
             quand = a.date_input("Date de la dépense", date.today(), max_value=date.today(), format="DD/MM/YYYY")
-            lien = b.selectbox("Chantier concerné", [""] + list(noms.index), format_func=lambda i: "Frais généraux du cabinet" if i == "" else f"{i} | {noms[i]}")
+            lien = b.selectbox("Projet concerné", [""] + list(noms.index), format_func=lambda i: "Frais généraux du cabinet" if i == "" else f"{i} | {noms[i]}")
             categorie = c.selectbox("Catégorie", CATEGORIES_DEPENSE)
             a, b, c = st.columns(3)
             fournisseur = a.text_input("Fournisseur", max_chars=80)
@@ -4664,7 +5128,7 @@ def page_finance() -> None:
         vue = vue[vue["statut"].isin(filtre_st)] if filtre_st else vue
         vue = vue.assign(lieu=vue["chantier_id"].replace("", "Cabinet")).sort_values("date", ascending=False)
         f3.metric("Total affiché (hors annulées)", court(vue[vue["statut"] != "Annulée"]["montant"].sum()), help=fcfa(vue[vue["statut"] != "Annulée"]["montant"].sum()))
-        tableau(vue.head(300), montants=("montant",), dates=("date", "date_paiement", "date_echeance"), id="N°", date="Date", lieu="Chantier", categorie="Catégorie",
+        tableau(vue.head(300), montants=("montant",), dates=("date", "date_paiement", "date_echeance"), id="N°", date="Date", lieu="Projet", categorie="Catégorie",
                 fournisseur="Fournisseur", description="Description", montant="Montant", statut="Statut", date_paiement="Payée le", date_echeance="À payer avant", achat_ref="Achat")
         eng = dd[(dd["statut"] == "Engagée") & (dd["achat_ref"] == "")]
         with st.expander(f"Régler ou annuler un engagement ({len(eng)})"):
@@ -4811,7 +5275,7 @@ def page_finance() -> None:
     with t5:
         bc = budgets_chantiers(data)
         if bc.empty:
-            st.info("Aucun chantier.")
+            st.info("Aucun projet.")
         else:
             a, b, c = st.columns(3)
             a.metric("Budget initial", court(bc["budget_initial"].sum()), help=fcfa(bc["budget_initial"].sum()), border=True)
@@ -4819,19 +5283,19 @@ def page_finance() -> None:
             c.metric("Dépenses réalisées (payées)", court(bc["payees"].sum()), help=fcfa(bc["payees"].sum()), border=True)
             a, b, c = st.columns(3)
             a.metric("Engagements non payés", court(bc["engagees"].sum()), help=fcfa(bc["engagees"].sum()), border=True)
-            b.metric("Reste à engager", court(bc["reste_a_engager"].sum()), help="Budget révisé - payé - engagé, par chantier (jamais négatif)", border=True)
-            c.metric("Chantiers en dépassement", int((bc["ecart_budget"] < -0.5).sum()), border=True)
-            seul_cours = st.checkbox("Chantiers en cours seulement", value=True, key=cle("bud_cours"))
+            b.metric("Reste à engager", court(bc["reste_a_engager"].sum()), help="Budget révisé - payé - engagé, par projet (jamais négatif)", border=True)
+            c.metric("Projets en dépassement", int((bc["ecart_budget"] < -0.5).sum()), border=True)
+            seul_cours = st.checkbox("Projets en cours seulement", value=True, key=cle("bud_cours"))
             vue = bc[bc["etat"] != "Terminé"] if seul_cours else bc
             tableau(vue.sort_values("ecart_budget"), montants=("budget_initial", "budget_revise", "payees", "engagees", "reste_a_engager", "ecart_budget"),
-                    pourcents=("avancement",), id="N°", nom="Chantier", avancement="Avancement", budget_initial="Budget initial", budget_revise="Budget révisé",
+                    pourcents=("avancement",), id="N°", nom="Projet", avancement="Avancement", budget_initial="Budget initial", budget_revise="Budget révisé",
                     payees="Payé", engagees="Engagé non payé", reste_a_engager="Reste à engager", ecart_budget="Écart budgétaire")
-            st.caption("Écart budgétaire = budget révisé - payé - engagé. Négatif : le chantier dépasse son budget.")
+            st.caption("Écart budgétaire = budget révisé - payé - engagé. Négatif : le projet dépasse son budget.")
 
     with t6:
         r = rentabilite_chantiers(data)
         if r.empty:
-            st.info("Aucun chantier.")
+            st.info("Aucun projet.")
         else:
             finis = r[r["avancement"] >= 100]
             cours = r[r["avancement"] < 100]
@@ -4839,14 +5303,14 @@ def page_finance() -> None:
             a.metric("Marge réelle (terminés)", court(finis["marge_reelle"].sum()), f"{(finis['marge_reelle'].sum() - finis['marge_prevue'].sum()) / 1e6:+.1f} M vs prévu".replace(".", ","), border=True)
             b.metric("Marge réelle à ce jour (en cours)", court(cours["marge_reelle"].sum()), help="Revenus HT réalisés à l'avancement - coûts réels constatés", border=True)
             c.metric("Marge estimée à terminaison (en cours)", court(cours["marge_estimee"].sum()), help="Contrat HT - coût final estimé", border=True)
-            d.metric("Chantiers en dépassement", int((cours["ecart"] < 0).sum()), border=True)
+            d.metric("Projets en dépassement", int((cours["ecart"] < 0).sum()), border=True)
             st.caption("Marge réelle = revenus HT réalisés (contrat HT révisé x avancement) - coûts réels constatés (payés + engagés). "
                        "Coûts prévus = budget révisé ; coûts constatés = écritures de dépenses ; coût final estimé = dépenses / avancement dès 10 % d'avancement.")
             vue = r.assign(marge_pct=r["marge_estimee_pct"].map(lambda v: f"{v:.1f} %".replace(".", ",")))
-            onglet = st.radio("Chantiers", ["En cours", "Terminés"], horizontal=True, key=cle("rent_vue"))
+            onglet = st.radio("Projets", ["En cours", "Terminés"], horizontal=True, key=cle("rent_vue"))
             vue = vue[vue["avancement"] < 100] if onglet == "En cours" else vue[vue["avancement"] >= 100]
             tableau(vue.sort_values("ecart"), montants=("contrat_ht", "budget", "depenses", "revenus_realises", "marge_reelle", "cout_final_estime", "marge_estimee", "ecart"),
-                    pourcents=("avancement",), id="N°", nom="Chantier", avancement="Avancement", contrat_ht="Contrat HT révisé", budget="Coûts prévus (budget révisé)",
+                    pourcents=("avancement",), id="N°", nom="Projet", avancement="Avancement", contrat_ht="Contrat HT révisé", budget="Coûts prévus (budget révisé)",
                     depenses="Coûts réels constatés", revenus_realises="Revenus HT réalisés", marge_reelle="Marge réelle", cout_final_estime="Coût final estimé",
                     marge_estimee="Marge estimée", marge_pct="Marge estimée %", ecart="Écart à l'avancement", etat="État")
 
@@ -4944,7 +5408,7 @@ def page_prevision() -> None:
             ch = suivi_chantiers(data)
             finis = ch[ch["avancement"] >= 100].copy()
             if finis.empty:
-                st.info("Pas encore de chantier terminé.")
+                st.info("Pas encore de projet terminé.")
             else:
                 finis["ecart"] = (finis["date_fin_reelle"] - finis["date_fin_prevue"]).dt.days
                 par_resp = finis.groupby("responsable")["ecart"].mean().sort_values()
@@ -5118,8 +5582,8 @@ def rapport_mensuel_pdf(data: dict, periode: pd.Period) -> bytes:
 
     ch = suivi_chantiers(data)
     att = ch[ch["etat"].isin(["En retard", "À risque"])].sort_values("jours_retard", ascending=False)
-    pdf.titre_section(f"Chantiers en retard ou a risque ({len(att)})")
-    pdf.table(["Chantier", "Responsable", "Avancement", "Retard (j)", "Etat"],
+    pdf.titre_section(f"Projets en retard ou a risque ({len(att)})")
+    pdf.table(["Projet", "Responsable", "Avancement", "Retard (j)", "Etat"],
               [[r["nom"], r["responsable"], f"{r['avancement']:.0f} %", int(r["jours_retard"]), r["etat"]] for _, r in att.head(12).iterrows()],
               [65, 35, 28, 26, 36], "LLRRL")
 
@@ -5178,10 +5642,10 @@ def rapport_excel(data: dict, periode: pd.Period) -> bytes:
         "Paiements": (k["paiements"][["id", "devis_id", "date_paiement", "montant", "mode", "reference"]],
                       {"id": "N°", "devis_id": "Devis", "date_paiement": "Date", "montant": f"Montant {m}", "mode": "Mode", "reference": "Référence"}, (f"Montant {m}",)),
         "Dépenses": (k["depenses"][["id", "date", "chantier_id", "categorie", "fournisseur", "description", "montant"]],
-                     {"id": "N°", "date": "Date", "chantier_id": "Chantier", "categorie": "Catégorie", "fournisseur": "Fournisseur",
+                     {"id": "N°", "date": "Date", "chantier_id": "Projet", "categorie": "Catégorie", "fournisseur": "Fournisseur",
                       "description": "Description", "montant": f"Montant {m}"}, (f"Montant {m}",)),
-        "Chantiers": (ch[["id", "nom", "responsable", "date_debut", "date_fin_prevue", "avancement", "theorique", "jours_retard", "etat", "depenses"]],
-                      {"id": "N°", "nom": "Chantier", "responsable": "Responsable", "date_debut": "Début", "date_fin_prevue": "Fin prévue",
+        "Projets": (ch[["id", "nom", "responsable", "date_debut", "date_fin_prevue", "avancement", "theorique", "jours_retard", "etat", "depenses"]],
+                      {"id": "N°", "nom": "Projet", "responsable": "Responsable", "date_debut": "Début", "date_fin_prevue": "Fin prévue",
                        "avancement": "Avancement réel (%)", "theorique": "Avancement attendu (%)", "jours_retard": "Jours de retard",
                        "etat": "État", "depenses": f"Dépenses {m}"}, (f"Dépenses {m}",)),
         "Factures": (sfp[["numero", "date_emission", "client", "type", "montant_ht", "montant_ttc", "paye", "reste", "date_echeance", "statut_paiement"]],
@@ -5223,11 +5687,11 @@ def page_reporting() -> None:
     nom_fichier = f"{periode.year}-{periode.month:02d}"
     with x.container(border=True):
         st.markdown("**Rapport mensuel (PDF)**")
-        st.caption("Indicateurs, graphique 12 mois, contrats signés, impayés, chantiers à surveiller, devis à relancer.")
+        st.caption("Indicateurs, graphique 12 mois, contrats signés, impayés, projets à surveiller, devis à relancer.")
         st.download_button("Télécharger le PDF", rapport_mensuel_pdf(data, periode), f"rapport_{nom_fichier}.pdf", "application/pdf", key="dl_rapport_pdf")
     with y.container(border=True):
         st.markdown("**Rapport détaillé (Excel)**")
-        st.caption("9 feuilles : synthèse, devis, contrats, paiements, dépenses, chantiers, créances, fiche fournisseurs et matériaux.")
+        st.caption("9 feuilles : synthèse, devis, contrats, paiements, dépenses, projets, créances, fiche fournisseurs et matériaux.")
         st.download_button("Télécharger l'Excel", rapport_excel(data, periode), f"rapport_{nom_fichier}.xlsx",
                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="dl_rapport_xls")
     with z.container(border=True):
@@ -5292,7 +5756,10 @@ def page_administration() -> None:
             a, b = st.columns(2)
             nom = a.text_input("Nom complet")
             ident = b.text_input("Identifiant de connexion")
-            role = a.selectbox("Rôle", ROLES_PERSONNEL, index=1)
+            role = a.selectbox("Rôle", ROLES_PERSONNEL + [ROLE_EXTERNE], index=1)
+            externes = data["equipe"][data["equipe"]["type"] == "Externe"].set_index("id")
+            membre_lie = b.selectbox("Intervenant externe lié (rôle « Intervenant externe » uniquement)", [""] + list(externes.index), key=cle("n_membre"),
+                                     format_func=lambda i: "-" if not i else f"{externes.at[i, 'nom']} ({externes.at[i, 'organisation']})")
             mdp = b.text_input("Mot de passe (8 caractères minimum)", type="password")
             mdp2 = a.text_input("Confirmer le mot de passe", type="password")
             mail_u = b.text_input("Adresse e-mail (facultative, sert à la réinitialisation)")
@@ -5307,8 +5774,11 @@ def page_administration() -> None:
                     st.error("Cet identifiant existe déjà.")
                 elif erreur:
                     st.error(erreur)
+                elif role == ROLE_EXTERNE and not membre_lie:
+                    st.error("Choisissez l'intervenant externe auquel ce compte est lié (créez-le d'abord dans Équipe).")
                 else:
                     modifier(lambda d: ajouter(d, "utilisateurs", "US", {"nom": nom_p, "identifiant": ident_n, "role": role,
+                                                                         "membre_id": membre_lie if role == ROLE_EXTERNE else "",
                                                                          "mot_de_passe": hacher(mdp), "actif": "oui", "email": mail_n, "email_verifie": "oui",
                                                                          "consentement_le": maintenant_iso()}) and ["utilisateurs"],
                              action=f"Création de l'utilisateur {ident_n} ({role})", permission="utilisateurs.gerer")
@@ -5321,6 +5791,10 @@ def page_administration() -> None:
                 a, b = st.columns(2)
                 nouveau_role = a.selectbox("Rôle", list(ROLES), index=list(ROLES).index(ligne["role"]) if ligne["role"] in ROLES else 1, key=cle("e_role"))
                 actif = b.toggle("Compte actif", value=ligne["actif"] == "oui", key=cle("e_actif"))
+                ext_e = data["equipe"][data["equipe"]["type"] == "Externe"].set_index("id")
+                opts_m = [""] + list(ext_e.index)
+                membre_e = a.selectbox("Intervenant externe lié", opts_m, index=opts_m.index(ligne["membre_id"]) if ligne["membre_id"] in opts_m else 0,
+                                       key=cle("e_membre"), format_func=lambda i: "-" if not i else f"{ext_e.at[i, 'nom']} ({ext_e.at[i, 'organisation']})")
                 nouveau_mail = b.text_input("Adresse e-mail", ligne["email"], key=cle("e_mail"))
                 nouveau_mdp = a.text_input("Nouveau mot de passe (laisser vide pour ne pas changer)", type="password", key=cle("e_mdp"))
                 if st.button("Enregistrer les modifications", key=cle("e_save")):
@@ -5329,12 +5803,17 @@ def page_administration() -> None:
                         st.error("Il doit rester au moins un administrateur actif.")
                     elif not est_demo() and ligne["identifiant"] == moi["identifiant"] and not actif:
                         st.error("Vous ne pouvez pas désactiver votre propre compte.")
+                    elif nouveau_role == ROLE_EXTERNE and not membre_e:
+                        st.error("Un compte « Intervenant externe » doit être lié à un intervenant de l'équipe.")
                     elif nouveau_mdp and (e_mdp := verifier_mot_de_passe_fort(nouveau_mdp, nouveau_mdp, ligne["identifiant"], ligne["nom"])):
                         st.error(e_mdp)
                     elif (mail_v := verifier_email(nouveau_mail, obligatoire=False))[1]:
                         st.error(mail_v[1])
                     else:
-                        valeurs = {"role": nouveau_role, "actif": "oui" if actif else "non", "email": mail_v[0]}
+                        valeurs = {"role": nouveau_role, "actif": "oui" if actif else "non", "email": mail_v[0],
+                                   "membre_id": membre_e if nouveau_role == ROLE_EXTERNE else ""}
+                        if nouveau_role != ligne["role"] or valeurs["membre_id"] != ligne["membre_id"]:
+                            valeurs["session_v"] = float(ligne["session_v"]) + 1  # les droits ont changé : sessions refermées
                         if nouveau_mdp or not actif:  # mot de passe changé ou compte désactivé : toutes ses sessions sont fermées
                             valeurs["session_v"] = float(ligne["session_v"]) + 1
                         if nouveau_mdp:
@@ -5346,11 +5825,11 @@ def page_administration() -> None:
                         flash("Utilisateur mis à jour.")
 
     with t2:
-        noms_pages = {"accueil": "Tableau de bord", "clients": "Clients", "devis": "Devis et contrats", "chantiers": "Chantiers",
+        noms_pages = {"accueil": "Tableau de bord", "clients": "Clients", "devis": "Devis et contrats", "chantiers": "Projets",
                       "paiements": "Paiements", "taches": "Tâches", "calendrier": "Calendrier", "documents": "Documents",
-                      "fournisseurs": "Fournisseurs", "equipe": "Équipe", "finance": "Finance", "budget": "Budget",
+                      "fournisseurs": "Fournisseurs", "equipe": "Équipe", "finance": "États financiers", "budget": "Budget",
                       "marketing": "Marketing", "prevision": "Prévisions", "reporting": "Rapports", "parametres": "Paramètres",
-                      "admin": "Administration", "espace_client": "Espace client", "fiche_chantier": "Fiche chantier", "factures": "Facturation", "achats": "Achats", "portail": "Portail client"}
+                      "admin": "Administration", "espace_client": "Espace client", "fiche_chantier": "Fiche projet", "factures": "Facturation", "achats": "Achats", "portail": "Portail client"}
         matrice = pd.DataFrame({r: ["✔" if p in v["pages"] else "" for p in noms_pages] for r, v in ROLES.items()}, index=list(noms_pages.values()))
         matrice.loc["Modification des données"] = ["Tout" if v["ecriture"] is None else ("Non" if not v["ecriture"] else "Partielle") for v in ROLES.values()]
         st.dataframe(matrice, **PLEINE_LARGEUR)
@@ -5374,7 +5853,7 @@ def page_administration() -> None:
                 a.write(f"{f.name}  ·  {f.stat().st_size / 1024:.0f} Ko")
                 b.download_button("Télécharger", f.read_bytes(), f.name, key=f"dl_{f.name}")
             st.markdown("**Restaurer une sauvegarde**")
-            st.warning("La restauration remplace clients, devis, chantiers, paiements et dépenses actuels. Une copie de sécurité du jour est conservée. Les comptes utilisateurs ne changent pas.")
+            st.warning("La restauration remplace clients, devis, projets, paiements et dépenses actuels. Une copie de sécurité du jour est conservée. Les comptes utilisateurs ne changent pas.")
             source = st.selectbox("Sauvegarde", [""] + [f.name for f in fichiers], key=cle("rest_src"))
             envoi = st.file_uploader("... ou un fichier .xlsx", ["xlsx"], key=cle("rest_up"))
             if st.checkbox("Je confirme vouloir remplacer les données actuelles", key=cle("rest_ok")) and st.button("Restaurer", key=cle("rest_btn")):
@@ -5540,10 +6019,13 @@ def enregistrer_parametres(d: dict, valeurs: dict) -> list[str]:
     return ["parametres"]
 
 
-def noms_equipe(data: dict) -> list[str]:
+def noms_equipe(data: dict, internes_seulement: bool = False) -> list[str]:
     """Membres actifs de l'équipe : seuls noms proposés pour désigner un responsable."""
     eq = data["equipe"]
-    return sorted({n for n in eq[eq["actif"] != "non"]["nom"] if n})
+    eq = eq[eq["actif"] != "non"]
+    if internes_seulement:
+        eq = eq[eq["type"] != "Externe"]
+    return sorted({n for n in eq["nom"] if n})
 
 
 def tous_responsables(data: dict) -> list[str]:
@@ -5552,9 +6034,10 @@ def tous_responsables(data: dict) -> list[str]:
     return sorted(n for n in noms if n)
 
 
-def choix_responsable(conteneur, libelle: str, data: dict, courant: str = "", key: str | None = None, vide: bool = False) -> str:
+def choix_responsable(conteneur, libelle: str, data: dict, courant: str = "", key: str | None = None, vide: bool = False,
+                      internes_seulement: bool = False) -> str:
     """Liste déroulante des membres de l'équipe : on ne peut pas saisir un responsable inconnu."""
-    equipe = noms_equipe(data)
+    equipe = noms_equipe(data, internes_seulement)
     if not equipe:
         conteneur.warning("Aucun membre dans l'équipe : ajoutez-en d'abord dans la page Équipe.")
         return courant
@@ -5579,6 +6062,9 @@ def carte_tache(t: pd.Series, noms_ch: pd.Series, auj: pd.Timestamp) -> None:
 
 
 def page_taches() -> None:
+    if est_externe():
+        page_taches_externe()
+        return
     data = charger()
     entete_page("Tâches", "Planification et suivi du travail de l'équipe", data)
     tk, ch = data["taches"], data["chantiers"]
@@ -5597,7 +6083,7 @@ def page_taches() -> None:
 
     f1, f2, f3 = st.columns(3)
     resp = f1.multiselect("Responsable", tous_responsables(data), key="tk_resp")
-    chantier = f2.selectbox("Chantier", ["Tous"] + list(noms_ch.index), format_func=lambda i: "Tous les chantiers" if i == "Tous" else f"{i} | {noms_ch[i]}", key="tk_ch")
+    chantier = f2.selectbox("Projet", ["Tous"] + list(noms_ch.index), format_func=lambda i: "Tous les projets" if i == "Tous" else f"{i} | {noms_ch[i]}", key="tk_ch")
     prio = f3.multiselect("Priorité", PRIORITES, key="tk_prio")
     vue = tk
     if resp:
@@ -5630,7 +6116,7 @@ def page_taches() -> None:
 
     with t2:
         tableau(vue.assign(lieu=vue["chantier_id"].map(noms_ch).fillna("Général")).sort_values("date_echeance"), dates=("date_echeance",),
-                id="N°", titre="Tâche", lieu="Chantier", responsable="Responsable", priorite="Priorité", statut="Statut", date_echeance="Échéance")
+                id="N°", titre="Tâche", lieu="Projet", responsable="Responsable", priorite="Priorité", statut="Statut", date_echeance="Échéance")
         if not vue.empty:
             with st.expander("Modifier ou supprimer une tâche"):
                 m = vue.set_index("id")
@@ -5660,7 +6146,7 @@ def page_taches() -> None:
         with st.form(cle("form_tache")):
             titre = st.text_input("Titre de la tâche *")
             a, b, c = st.columns(3)
-            lien = a.selectbox("Chantier", [""] + list(noms_ch.index), format_func=lambda i: "Général (hors chantier)" if i == "" else f"{i} | {noms_ch[i]}")
+            lien = a.selectbox("Projet", [""] + list(noms_ch.index), format_func=lambda i: "Général (hors projet)" if i == "" else f"{i} | {noms_ch[i]}")
             responsable = choix_responsable(b, "Responsable", data)
             priorite = c.selectbox("Priorité", PRIORITES, index=1)
             echeance = a.date_input("Échéance", date.today() + timedelta(days=7), format="DD/MM/YYYY")
@@ -5689,7 +6175,7 @@ def page_budget() -> None:
     budget_total, ttc_total = signes["cout_revient"].sum(), signes["prix_ttc"].sum()
     depense = r["depenses"].sum()
     marge = signes["prix_ht"].sum() - budget_total
-    t1, t2, t3, t4 = st.tabs(["Vue d'ensemble", "Par type de projet", "Par chantier", "Structure des coûts"])
+    t1, t2, t3, t4 = st.tabs(["Vue d'ensemble", "Par type de projet", "Par projet", "Structure des coûts"])
 
     with t1:
         k = st.columns(4)
@@ -5703,9 +6189,9 @@ def page_budget() -> None:
             carte_kpi("🏦", AQUA, "Reste à dépenser", court(max(budget_total - depense, 0)), '<span class="kpi-sous">sur le budget prévu</span>', None, DEVISE)
         en_cours = r[r["etat"] != "Terminé"].copy()
         en_cours["derive"] = en_cours["conso"] - en_cours["avancement"]
-        st.markdown("**Chantiers à surveiller** (dépenses plus rapides que l'avancement)")
+        st.markdown("**Projets à surveiller** (dépenses plus rapides que l'avancement)")
         tableau(en_cours.sort_values("derive", ascending=False).head(8), pourcents=("conso", "avancement"), montants=("budget", "depenses"),
-                nom="Chantier", responsable="Responsable", budget="Budget prévu", depenses="Dépensé", conso="Budget consommé", avancement="Avancement")
+                nom="Projet", responsable="Responsable", budget="Budget prévu", depenses="Dépensé", conso="Budget consommé", avancement="Avancement")
 
     with t2:
         g = signes.groupby("type_projet").agg(contrats=("id", "count"), cout=("cout_revient", "sum"), ht=("prix_ht", "sum"), ttc=("prix_ttc", "sum")).reset_index()
@@ -5722,7 +6208,7 @@ def page_budget() -> None:
     with t3:
         etats = st.multiselect("État", ["Dans les délais", "À risque", "En retard", "À venir", "Terminé"], default=["Dans les délais", "À risque", "En retard", "À venir"], key="bud_etat")
         vue = r[r["etat"].isin(etats)] if etats else r
-        tableau(vue.sort_values("ecart"), montants=("budget", "depenses", "ecart"), pourcents=("avancement", "conso"), id="N°", nom="Chantier",
+        tableau(vue.sort_values("ecart"), montants=("budget", "depenses", "ecart"), pourcents=("avancement", "conso"), id="N°", nom="Projet",
                 responsable="Responsable", budget="Budget prévu", depenses="Dépensé", conso="Budget consommé", avancement="Avancement", ecart="Écart", etat="État")
         st.caption("Écart = budget prévu à ce stade des travaux moins dépenses réelles. Négatif : on dépense plus que prévu.")
         top = vue.sort_values("budget", ascending=False).head(15)
@@ -5732,7 +6218,7 @@ def page_budget() -> None:
             fig.add_bar(y=top["nom"].str[:30], x=top["depenses"], orientation="h", name="Dépensé", marker_color=JAUNE)
             fig.update_yaxes(autorange="reversed")
             fig.update_layout(barmode="group")
-            graphique(fig, "15 plus gros chantiers : budget et dépenses", 120 + 34 * len(top))
+            graphique(fig, "15 plus gros projets : budget et dépenses", 120 + 34 * len(top))
 
     with t4:
         postes = {"Matériaux": signes["materiaux"].sum(), "Main-d'œuvre": signes["main_oeuvre"].sum(),
@@ -5756,7 +6242,7 @@ def page_budget() -> None:
             fig.add_bar(x=cats, y=[float(reel.get(c, 0)) for c in cats], name="Dépenses réelles", marker_color=JAUNE)
             fig.update_layout(barmode="group")
             graphique(fig, "Prévu et réel par poste", 360)
-        st.caption("Le prévu est le budget direct de chaque poste, proportionnel à l'avancement de chaque chantier. Hors frais généraux.")
+        st.caption("Le prévu est le budget direct de chaque poste, proportionnel à l'avancement de chaque projet. Hors frais généraux.")
 
 
 # ---------------------------------------------------------------- FOURNISSEURS
@@ -6072,7 +6558,7 @@ def formulaire_reglements(data: dict, ns: str = "ach") -> None:
         mode = c.selectbox("Mode de paiement", MODES_REGLEMENT)
         a, b = st.columns(2)
         ref = a.text_input("Référence du paiement", max_chars=40)
-        lien = b.selectbox("Imputer au chantier (solde antérieur)", [""] + list(noms_ch.index), disabled=cible != "",
+        lien = b.selectbox("Imputer au projet (solde antérieur)", [""] + list(noms_ch.index), disabled=cible != "",
                            format_func=lambda i: "Frais généraux" if i == "" else f"{i} | {noms_ch[i]}")
         if st.form_submit_button("Enregistrer le règlement", type="primary"):
             executer(lambda d: regler_fournisseur(d, fid, cible, float(montant), quand, mode, nettoyer_saisie(espaces(ref), 40), lien if cible == "" else ""),
@@ -6112,10 +6598,10 @@ def page_achats() -> None:
 
     with t0:
         st.markdown("**Commandes à valider**")
-        tableau(a_valider, montants=("montant",), dates=("date",), id="N°", fournisseur="Fournisseur", chantier_id="Chantier", date="Date", montant="Montant")
+        tableau(a_valider, montants=("montant",), dates=("date",), id="N°", fournisseur="Fournisseur", chantier_id="Projet", date="Date", montant="Montant")
         st.markdown("**Livraisons en retard**")
         tableau(sc[sc["livraison_en_retard"]], montants=("montant",), dates=("date_livraison",), numero="Commande", fournisseur="Fournisseur",
-                chantier_id="Chantier", date_livraison="Prévue le", statut_reception="Réception", montant="Montant")
+                chantier_id="Projet", date_livraison="Prévue le", statut_reception="Réception", montant="Montant")
         st.markdown("**Factures fournisseurs échues**")
         tableau(echues.sort_values("jours_retard", ascending=False), montants=("reste",), dates=("date_echeance",), reference="Facture", fournisseur="Fournisseur",
                 reste="Reste dû", date_echeance="Échéance", jours_retard="Jours de retard")
@@ -6136,7 +6622,7 @@ def page_achats() -> None:
                     unite = y.text_input("Unité *", max_chars=30, placeholder="sac (50 kg), m3, barre…")
                     qte = z.number_input("Quantité *", min_value=0.0, value=0.0, step=1.0)
                     x, y, z = st.columns(3)
-                    ch = x.selectbox("Chantier", [""] + list(noms_ch.index), format_func=lambda i: "Aucun (cabinet)" if i == "" else f"{i} | {noms_ch[i]}")
+                    ch = x.selectbox("Projet", [""] + list(noms_ch.index), format_func=lambda i: "Aucun (cabinet)" if i == "" else f"{i} | {noms_ch[i]}")
                     limite = y.date_input("Réponse souhaitée avant le", date.today() + timedelta(days=7), min_value=date.today(), format="DD/MM/YYYY")
                     notes = z.text_input("Précisions", max_chars=200)
                     if st.form_submit_button("Créer la demande", type="primary"):
@@ -6159,7 +6645,7 @@ def page_achats() -> None:
         else:
             nb_offres = data["offres_prix"][data["offres_prix"]["statut"] != "Annulée"].groupby("demande_id").size()
             vue = dm.assign(nb=dm["id"].map(nb_offres).fillna(0).astype(int), lieu=dm["chantier_id"].map(noms_ch).fillna("Cabinet")).sort_values("date", ascending=False)
-            tableau(vue, dates=("date", "date_limite"), id="N°", materiau="Matériau", unite="Unité", quantite="Quantité", lieu="Chantier", date="Créée le",
+            tableau(vue, dates=("date", "date_limite"), id="N°", materiau="Matériau", unite="Unité", quantite="Quantité", lieu="Projet", date="Créée le",
                     date_limite="Réponse avant", nb="Offres", statut="Statut")
             md = dm.set_index("id")
             did = st.selectbox("Demande à étudier", list(md.index), key=cle("dp_sel"),
@@ -6232,7 +6718,7 @@ def page_achats() -> None:
                         qte = z.number_input("Quantité *", min_value=0.0, value=0.0, step=1.0)
                         x, y, z = st.columns(3)
                         pu = x.number_input(f"Prix unitaire ({DEVISE}) *", min_value=0, value=int(mm.at[choix, "prix_unitaire"]) if choix else 0, step=100)
-                        ch = y.selectbox("Chantier", [""] + list(noms_ch.index), format_func=lambda i: "Aucun (cabinet)" if i == "" else f"{i} | {noms_ch[i]}")
+                        ch = y.selectbox("Projet", [""] + list(noms_ch.index), format_func=lambda i: "Aucun (cabinet)" if i == "" else f"{i} | {noms_ch[i]}")
                         delai = int(fr.set_index("id").at[fo, "delai_jours"])
                         liv = z.date_input("Livraison souhaitée", date.today() + timedelta(days=max(delai, 1)), min_value=date.today(), format="DD/MM/YYYY")
                         notes = st.text_input("Notes", max_chars=200)
@@ -6261,7 +6747,7 @@ def page_achats() -> None:
             filtre = f1.multiselect("Statut", STATUTS_COMMANDE, key=cle("cm_filtre"))
             vue = sc[sc["statut"].isin(filtre)] if filtre else sc
             tableau(vue.sort_values("date", ascending=False), montants=("montant", "facture", "paye"), dates=("date", "date_livraison"), id="N°", numero="Numéro",
-                    fournisseur="Fournisseur", chantier_id="Chantier", date="Date", date_livraison="Livraison", statut="Statut", statut_reception="Réception",
+                    fournisseur="Fournisseur", chantier_id="Projet", date="Date", date_livraison="Livraison", statut="Statut", statut_reception="Réception",
                     montant="Montant", facture="Facturé", paye="Payé")
             mc = sc.set_index("id")
             cid = st.selectbox("Commande à traiter", list(mc.index), key=cle("cm_sel"),
@@ -6272,7 +6758,7 @@ def page_achats() -> None:
             lg = lg.assign(total=lg["quantite"] * lg["prix_unitaire"], recu=lg["id"].map(recu).fillna(0.0))
             tableau(lg, montants=("prix_unitaire", "total"), materiau="Matériau", unite="Unité", quantite="Commandé", recu="Reçu", prix_unitaire="Prix unitaire", total="Total")
             if c["statut"] == "Validée" and c["engage_restant"] > 0.5:
-                st.caption(f"Engagement restant à payer : {fcfa(c['engage_restant'])} (imputé au coût réel du chantier).")
+                st.caption(f"Engagement restant à payer : {fcfa(c['engage_restant'])} (imputé au coût réel du projet).")
             brut = data["commandes"].set_index("id").loc[cid]
             if c["statut"] == "Validée":
                 fournisseur = fr.set_index("id").loc[c["fournisseur_id"]]
@@ -6306,10 +6792,10 @@ def page_achats() -> None:
                         flash("Commande soumise pour validation.")
             if c["statut"] in ("Brouillon", "Soumise"):
                 if valideur:
-                    forcer = st.checkbox("Valider malgré le dépassement du budget du chantier", key=cle(f"cm_force_{cid}"))
+                    forcer = st.checkbox("Valider malgré le dépassement du budget du projet", key=cle(f"cm_force_{cid}"))
                     x, y = st.columns(2)
                     if x.button("✅ Valider la commande", type="primary", key=cle(f"cm_val_{cid}")):
-                        executer(lambda d: valider_commande(d, cid, moi["nom"], None, forcer), f"Commande {cid} validée", "Commande validée : le coût est engagé sur le chantier.",
+                        executer(lambda d: valider_commande(d, cid, moi["nom"], None, forcer), f"Commande {cid} validée", "Commande validée : le coût est engagé sur le projet.",
                                  ["commandes", "depenses"], permission="achats.valider")
                     if y.button("Refuser", key=cle(f"cm_ref_{cid}")):
                         modifier(lambda d: maj(d, "commandes", cid, {"statut": "Refusée"}) or ["commandes"], action=f"Commande {cid} refusée", permission="achats.valider")
@@ -6343,7 +6829,7 @@ def page_achats() -> None:
                 x, y = st.columns(2)
                 qte = x.number_input("Quantité reçue", min_value=0.0, value=float(ml.at[rc_l, "reste"]), step=1.0)
                 quand = y.date_input("Date de réception", date.today(), max_value=date.today(), format="DD/MM/YYYY")
-                direct = st.checkbox("Livraison directe sur le chantier (sans passer par le stock)", disabled=not bool(ma_rc.at[rc_c, "chantier_id"]))
+                direct = st.checkbox("Livraison directe sur le projet (sans passer par le stock)", disabled=not bool(ma_rc.at[rc_c, "chantier_id"]))
                 obs = st.text_input("Observations (état, manquants…)", max_chars=200)
                 if st.form_submit_button("Enregistrer la réception", type="primary"):
                     executer(lambda d: enregistrer_reception(d, rc_l, float(qte), quand, moi["nom"], nettoyer_saisie(espaces(obs), 200), direct),
@@ -6365,18 +6851,18 @@ def page_achats() -> None:
             if ecriture_autorisee(["mouvements_stock"]):
                 dispo = stk[stk["stock"] > 1e-9].reset_index(drop=True)
                 if len(dispo):
-                    with st.expander("Sortie de stock vers un chantier"):
+                    with st.expander("Sortie de stock vers un projet"):
                         idx = st.selectbox("Matériau", list(dispo.index), key=cle("st_mat"),
                                            format_func=lambda i: f"{dispo.at[i, 'materiau']} | {dispo.at[i, 'stock']:g} {dispo.at[i, 'unite']}")
                         with st.form(cle(f"form_sortie_{idx}")):
                             x, y, z = st.columns(3)
                             qte = x.number_input("Quantité sortie", min_value=0.0, value=0.0, step=1.0)
-                            ch = y.selectbox("Chantier destinataire *", list(noms_ch.index), format_func=lambda i: f"{i} | {noms_ch[i]}") if len(noms_ch) else None
+                            ch = y.selectbox("Projet destinataire *", list(noms_ch.index), format_func=lambda i: f"{i} | {noms_ch[i]}") if len(noms_ch) else None
                             quand = z.date_input("Date", date.today(), max_value=date.today(), format="DD/MM/YYYY")
                             notes = st.text_input("Notes", max_chars=200)
                             if st.form_submit_button("Enregistrer la sortie", type="primary"):
                                 if not ch:
-                                    st.error("Choisissez le chantier destinataire.")
+                                    st.error("Choisissez le projet destinataire.")
                                 else:
                                     executer(lambda d: sortie_stock(d, dispo.at[idx, "materiau"], dispo.at[idx, "unite"], float(qte), quand, ch, moi["nom"], nettoyer_saisie(espaces(notes), 200)),
                                              "Sortie de stock", "Sortie enregistrée.", ["mouvements_stock"])
@@ -6384,7 +6870,7 @@ def page_achats() -> None:
         if len(mv):
             st.markdown("**Mouvements récents**")
             tableau(mv.sort_values("date", ascending=False).head(200), dates=("date",), date="Date", type="Type", materiau="Matériau", unite="Unité", quantite="Quantité",
-                    chantier_id="Chantier", auteur="Par", notes="Notes")
+                    chantier_id="Projet", auteur="Par", notes="Notes")
 
     with t5:
         peut_ff = ecriture_autorisee(["factures_fournisseurs", "depenses"])
@@ -6404,7 +6890,7 @@ def page_achats() -> None:
                     ech = z.date_input("Échéance", date.today() + timedelta(days=30), format="DD/MM/YYYY")
                     x, y, z = st.columns(3)
                     montant = x.number_input(f"Montant TTC ({DEVISE})", min_value=0, value=defaut, step=10000)
-                    ch = y.selectbox("Chantier", [""] + list(noms_ch.index), disabled=bool(cmd_sel), format_func=lambda i: "Frais généraux" if i == "" else f"{i} | {noms_ch[i]}")
+                    ch = y.selectbox("Projet", [""] + list(noms_ch.index), disabled=bool(cmd_sel), format_func=lambda i: "Frais généraux" if i == "" else f"{i} | {noms_ch[i]}")
                     cat = z.selectbox("Catégorie (sans commande)", CATEGORIES_DEPENSE, disabled=bool(cmd_sel))
                     notes = st.text_input("Notes", max_chars=200)
                     if st.form_submit_button("Enregistrer la facture", type="primary"):
@@ -6458,13 +6944,13 @@ def page_achats() -> None:
         tableau(hp, montants=("dernier_prix", "prix_moyen", "prix_min"), dates=("derniere_date",), materiau="Matériau", unite="Unité", fournisseur="Fournisseur",
                 nb="Lignes", dernier_prix="Dernier prix", prix_moyen="Prix moyen pondéré", prix_min="Prix minimum", derniere_date="Dernière commande")
         st.caption("Le comparateur du catalogue (prix annoncés) se trouve dans Fournisseurs > Comparateur de prix.")
-        st.markdown("**Historique des achats par chantier**")
+        st.markdown("**Historique des achats par projet**")
         ap = achats_par_chantier(data)
         if ap.empty:
-            st.info("Aucune commande validée rattachée à un chantier.")
+            st.info("Aucune commande validée rattachée à un projet.")
         else:
             ids = ["Tous"] + sorted(ap["chantier_id"].unique())
-            sel = st.selectbox("Chantier", ids, key=cle("ap_ch"), format_func=lambda i: "Tous les chantiers" if i == "Tous" else f"{i} | {noms_ch.get(i, '?')}")
+            sel = st.selectbox("Projet", ids, key=cle("ap_ch"), format_func=lambda i: "Tous les projets" if i == "Tous" else f"{i} | {noms_ch.get(i, '?')}")
             vue = ap if sel == "Tous" else ap[ap["chantier_id"] == sel]
             a, b, c, d_ = st.columns(4)
             a.metric("Commandé", court(vue["montant"].sum()), border=True)
@@ -6473,7 +6959,7 @@ def page_achats() -> None:
             d_.metric("Payé", court(vue["paye"].sum()), border=True)
             vue = vue.assign(lieu=vue["chantier_id"].map(noms_ch).fillna("?"))
             tableau(vue.sort_values("date", ascending=False), montants=("montant", "montant_recu", "facture", "paye", "engage_restant"), dates=("date",), numero="Commande",
-                    lieu="Chantier", fournisseur="Fournisseur", date="Date", montant="Commandé", montant_recu="Reçu", facture="Facturé", paye="Payé",
+                    lieu="Projet", fournisseur="Fournisseur", date="Date", montant="Commandé", montant_recu="Reçu", facture="Facturé", paye="Payé",
                     engage_restant="Engagé non payé", statut_reception="Réception")
             if sel != "Tous":
                 bc = budgets_chantiers(data).set_index("id")
@@ -6485,7 +6971,7 @@ def page_achats() -> None:
 # ---------------------------------------------------------------- ÉQUIPE
 def page_equipe() -> None:
     data = charger()
-    entete_page("Équipe", "Membres du cabinet et charge de travail", data)
+    entete_page("Équipe", "Membres du cabinet, intervenants externes et charge de travail", data)
     eq, ch, tk = data["equipe"], suivi_chantiers(data), data["taches"]
     actifs = ch[ch["etat"].isin(["Dans les délais", "À risque", "En retard", "À venir"])]
     ouvertes = tk[tk["statut"] != "Terminé"]
@@ -6499,13 +6985,13 @@ def page_equipe() -> None:
     with k[0]:
         carte_kpi("👥", BLEU, "Membres actifs", str(int((eq["actif"] != "non").sum())))
     with k[1]:
-        carte_kpi("🏗️", VIOLET, "Chantiers en cours", str(len(actifs)))
+        carte_kpi("🏗️", VIOLET, "Projets en cours", str(len(actifs)))
     with k[2]:
         carte_kpi("📝", JAUNE, "Tâches ouvertes", str(len(ouvertes)))
     with k[3]:
-        carte_kpi("⚠️", ROUGE, "Chantiers en retard", str(int((actifs["etat"] == "En retard").sum())))
+        carte_kpi("⚠️", ROUGE, "Projets en retard", str(int((actifs["etat"] == "En retard").sum())))
 
-    t1, t2, t3 = st.tabs(["Membres", "Charge de travail", "Gérer l'équipe"])
+    t1, t2, t3, t4 = st.tabs(["Membres", "Charge de travail", "Gérer l'équipe", "Intervenants externes et affectations"])
     with t1:
         if eq.empty:
             st.info("Ajoutez les membres du cabinet dans l'onglet « Gérer l'équipe ».")
@@ -6514,9 +7000,10 @@ def page_equipe() -> None:
             s = stats.loc[m["nom"]]
             cartes += (f'<div class="kpi" style="min-height:0"><div class="kpi-haut">{avatar_html(m["nom"], m["photo"], 52)}'
                        f'<div><div style="font-weight:700">{html.escape(m["nom"])}</div><div class="kpi-sous" style="font-size:.78rem">{html.escape(m["poste"])}'
-                       f'{" · " + html.escape(m["specialite"]) if m["specialite"] else ""}</div></div></div>'
+                       f'{" · " + html.escape(m["specialite"]) if m["specialite"] else ""}</div>'
+                       f'{"<div style=font-size:.72rem;color:" + VIOLET + ">🤝 Externe · " + html.escape(m["organisation"]) + "</div>" if m["type"] == "Externe" else ""}</div></div>'
                        f'<div class="kpi-sous" style="font-size:.78rem">📞 {html.escape(m["telephone"] or "-")} &nbsp; ✉️ {html.escape(m["email"] or "-")}</div>'
-                       f'<div style="margin-top:8px;font-size:.8rem"><b>{int(s["chantiers"])}</b> chantier(s) · <b>{int(s["taches"])}</b> tâche(s) · '
+                       f'<div style="margin-top:8px;font-size:.8rem"><b>{int(s["chantiers"])}</b> projet(s) · <b>{int(s["taches"])}</b> tâche(s) · '
                        f'<span style="color:{ROUGE if s["retards"] else AQUA}">{int(s["retards"])} en retard</span></div></div>')
         cols = st.columns(3)
         blocs = cartes.split('<div class="kpi" style="min-height:0">')[1:]
@@ -6524,7 +7011,7 @@ def page_equipe() -> None:
             cols[i % 3].markdown('<div class="kpi" style="min-height:0">' + b, unsafe_allow_html=True)
         inconnus = [n for n in tous_responsables(data) if n not in set(eq["nom"])]
         if inconnus:
-            st.caption("Responsables présents dans les chantiers ou tâches mais absents de l'équipe : " + ", ".join(inconnus))
+            st.caption("Responsables présents dans les projets ou tâches mais absents de l'équipe : " + ", ".join(inconnus))
 
     with t2:
         if stats.empty:
@@ -6532,28 +7019,49 @@ def page_equipe() -> None:
         else:
             with st.container(border=True):
                 fig = go.Figure()
-                fig.add_bar(x=stats.index, y=stats["chantiers"], name="Chantiers en cours", marker_color=BLEU)
+                fig.add_bar(x=stats.index, y=stats["chantiers"], name="Projets en cours", marker_color=BLEU)
                 fig.add_bar(x=stats.index, y=stats["taches"], name="Tâches ouvertes", marker_color=JAUNE)
-                fig.add_bar(x=stats.index, y=stats["retards"], name="Chantiers en retard", marker_color=ROUGE)
+                fig.add_bar(x=stats.index, y=stats["retards"], name="Projets en retard", marker_color=ROUGE)
                 fig.update_layout(barmode="group")
                 graphique(fig, "Charge de travail par membre", 360)
-            st.caption("Un membre avec beaucoup de chantiers et de tâches ouvertes est à décharger avant d'en confier un nouveau.")
+            st.caption("Un membre avec beaucoup de projets et de tâches ouvertes est à décharger avant d'en confier un nouveau.")
 
     with t3:
         st.markdown("**Nouveau membre**")
         photo = st.file_uploader("Photo du membre (JPG ou PNG, facultatif)", ["jpg", "jpeg", "png"], key=cle("eq_photo"))
         if photo is not None:
             st.image(photo, width=110, caption="Aperçu")
+        appartenance = st.radio("Appartenance", ["Cabinet", "Intervenant externe"], horizontal=True, key=cle("eq_appart"),
+                                help="Cabinet : choisissez un nom dans la liste des personnes du cabinet. Intervenant externe (architecte, géotechnicien, bureau de contrôle...) : saisissez son nom ; il n'est jamais proposé comme responsable de projet.")
+        if appartenance == "Cabinet":
+            users = data["utilisateurs"]
+            candidats = list(users[(users["actif"] != "non") & (~users["role"].isin(["Client", ROLE_EXTERNE]))]["nom"]) if len(users) else []
+            candidats += list(data["chantiers"]["responsable"]) + list(data["taches"]["responsable"])
+            deja_eq = {x.lower() for x in eq["nom"]}
+            noms_cabinet = sorted({espaces(x) for x in candidats if espaces(x) and espaces(x).lower() not in deja_eq})
+            AUTRE_NOM = "➕ Autre nom (saisie libre)"
+            choix_nom = st.selectbox("Nom du membre du cabinet *", [""] + noms_cabinet + [AUTRE_NOM], key=cle("eq_nom_cab"),
+                                     format_func=lambda x: "Choisir dans la liste..." if not x else x)
+            nom_saisi = st.text_input("Nom complet du membre *", key=cle("eq_nom_libre"), max_chars=80) if choix_nom == AUTRE_NOM else ""
+            nom_retenu = nom_saisi if choix_nom == AUTRE_NOM else choix_nom
+            if not noms_cabinet:
+                st.caption("Tous les noms connus du cabinet figurent déjà dans l'équipe : utilisez « Autre nom ».")
+        else:
+            nom_retenu = st.text_input("Nom de l'intervenant externe *", key=cle("eq_nom_ext"), max_chars=80, placeholder="Ex. : Dr. Kiéma Salif")
         with st.form(cle("form_membre")):
             a, b, c = st.columns(3)
-            nom = a.text_input("Nom (tel qu'écrit dans « Responsable ») *")
+            nom = nom_retenu
             ch_poste = champ_modalite(b, "Poste", "poste", data, key="eq_new", form=True)
             specialite = c.text_input("Spécialité")
             tel = a.text_input("Téléphone")
             mail = b.text_input("E-mail")
+            organisation = a.text_input("Organisation (obligatoire pour un externe)", max_chars=80, placeholder="Ex. : Bureau Géotech Faso", disabled=appartenance == "Cabinet",
+                                     key=cle("eq_org_cab" if appartenance == "Cabinet" else "eq_org_ext"))
             if st.form_submit_button("Ajouter le membre", type="primary"):
-                if not nom.strip():
-                    st.error("Le nom est obligatoire.")
+                if not espaces(nom):
+                    st.error("Choisissez ou saisissez le nom du membre.")
+                elif appartenance != "Cabinet" and not espaces(organisation):
+                    st.error("Indiquez l'organisation de l'intervenant externe.")
                 elif nom.strip().lower() in set(eq["nom"].str.lower()):
                     st.error("Ce membre existe déjà.")
                 elif not ecriture_autorisee(["equipe"]):
@@ -6576,7 +7084,9 @@ def page_equipe() -> None:
                         eid = nouvel_id(d["equipe"], "EQ")
                         fichier = ecrire_photo_membre(eid, jpeg) if jpeg else ""
                         ajouter(d, "equipe", "EQ", {"id": eid, "nom": nom, "poste": poste, "telephone": tel, "email": mail,
-                                                    "specialite": specialite, "actif": "oui", "photo": fichier})
+                                                    "specialite": specialite, "actif": "oui", "photo": fichier,
+                                                    "type": "Interne" if appartenance == "Cabinet" else "Externe",
+                                                    "organisation": "" if appartenance == "Cabinet" else espaces(organisation)[:80]})
                         return ["equipe"]
                     modifier(creer, action=f"Membre ajouté : {nom.strip()}")
                     flash("Membre ajouté.")
@@ -6590,6 +7100,7 @@ def page_equipe() -> None:
                 e_spec = b.text_input("Spécialité", ligne["specialite"], key=cle(f"eq_s_{mid}"))
                 e_tel = a.text_input("Téléphone", ligne["telephone"], key=cle(f"eq_t_{mid}"))
                 e_mail = b.text_input("E-mail", ligne["email"], key=cle(f"eq_m_{mid}"))
+                e_org = a.text_input("Organisation", ligne["organisation"], key=cle(f"eq_o_{mid}"), max_chars=80, disabled=ligne["type"] != "Externe") if ligne["type"] == "Externe" else ligne["organisation"]
                 e_actif = st.toggle("Membre actif", value=ligne["actif"] != "non", key=cle(f"eq_a_{mid}"))
                 p1, p2 = st.columns([1, 4], vertical_alignment="center")
                 p1.markdown(avatar_html(ligne["nom"], ligne["photo"], 72), unsafe_allow_html=True)
@@ -6605,6 +7116,9 @@ def page_equipe() -> None:
                         st.error(ce[2])
                         st.stop()
                     e_tel, e_mail, e_spec = ce[0], ce[1], espaces(e_spec)[:80]
+                    if ligne["type"] == "Externe" and not espaces(e_org):
+                        st.error("L'organisation d'un intervenant externe est obligatoire.")
+                        st.stop()
                     e_poste = valider_modalite(ch_e_poste)
                     if e_poste is None:
                         st.stop()
@@ -6615,7 +7129,8 @@ def page_equipe() -> None:
                         st.stop()
 
                     def modif(d):
-                        valeurs = {"poste": e_poste, "specialite": e_spec, "telephone": e_tel, "email": e_mail, "actif": "oui" if e_actif else "non"}
+                        valeurs = {"poste": e_poste, "specialite": e_spec, "telephone": e_tel, "email": e_mail, "actif": "oui" if e_actif else "non",
+                                  "organisation": espaces(e_org)[:80] if ligne["type"] == "Externe" else ""}
                         if jpeg:
                             valeurs["photo"] = ecrire_photo_membre(mid, jpeg)
                         elif retirer_photo:
@@ -6627,14 +7142,70 @@ def page_equipe() -> None:
                         supprimer_photo_membre(ligne["photo"])
                     flash("Membre mis à jour.")
                 if y.checkbox("Confirmer le retrait", key=cle(f"eq_c_{mid}")) and y.button("Retirer de l'équipe", key=cle(f"eq_del_{mid}")):
-                    modifier(lambda d: (supprimer(d, "equipe", mid), ["equipe"])[1], action=f"Membre {ligne['nom']} retiré")
+                    def retirer_membre(d):
+                        supprimer(d, "equipe", mid)
+                        for aid_ in list(d["affectations"][d["affectations"]["membre_id"] == mid]["id"]):
+                            supprimer(d, "affectations", aid_)
+                        return ["equipe", "affectations"]
+                    modifier(retirer_membre, action=f"Membre {ligne['nom']} retiré")
                     supprimer_photo_membre(ligne["photo"])
                     flash("Membre retiré.")
         st.caption("Les comptes de connexion se gèrent dans « Administration » : l'équipe est l'annuaire du cabinet, sans mot de passe.")
 
+    with t4:
+        onglet_externes(data)
+
+
+def onglet_externes(data: dict) -> None:
+    """Intervenants extérieurs au cabinet et projets auxquels ils ont accès (en lecture, sans finances)."""
+    eq, af, ch = data["equipe"], data["affectations"], data["chantiers"]
+    ext = eq[eq["type"] == "Externe"]
+    st.markdown("**Intervenants externes**")
+    st.caption("Ils sont créés dans « Gérer l'équipe » (appartenance : Intervenant externe). Leur compte de connexion se crée dans Administration "
+               "(rôle « Intervenant externe »). Ils ne voient QUE les projets qui leur sont affectés ici, sans aucune donnée financière, client ou contractuelle.")
+    if ext.empty:
+        st.info("Aucun intervenant externe. Ajoutez-en dans l'onglet « Gérer l'équipe ».")
+        return
+    noms_projets = ch.set_index("id")["nom"]
+    comptes = data["utilisateurs"]
+    vue = ext.assign(projets=ext["id"].map(lambda i: ", ".join(af[af["membre_id"] == i]["chantier_id"].map(noms_projets).fillna("?"))),
+                     compte=ext["id"].map(lambda i: "Oui" if (comptes["membre_id"] == i).any() else "Non"))
+    tableau(vue, id="N°", nom="Nom", organisation="Organisation", poste="Poste", projets="Projets affectés", compte="Compte")
+    if not autorise("equipe.affecter"):
+        st.caption("Votre rôle ne permet pas de modifier les affectations.")
+        return
+    if ch.empty:
+        st.info("Aucun projet à affecter.")
+        return
+    st.markdown("**Affecter à un projet**")
+    a, b, c = st.columns([1.2, 1.6, 1.2])
+    mid = a.selectbox("Intervenant", list(ext["id"]), key=cle("af_membre"),
+                      format_func=lambda i: f"{ext.set_index('id').at[i, 'nom']} ({ext.set_index('id').at[i, 'organisation']})")
+    cid = b.selectbox("Projet", list(ch["id"]), key=cle("af_projet"), format_func=lambda i: f"{i} | {noms_projets.get(i, '?')}")
+    fonction = c.text_input("Fonction sur ce projet", key=cle("af_fonction"), max_chars=80, placeholder="Ex. : Étude de sol")
+    if st.button("Affecter", type="primary", key=cle("af_ok")):
+        if ((af["membre_id"] == mid) & (af["chantier_id"] == cid)).any():
+            st.error("Cet intervenant est déjà affecté à ce projet.")
+        else:
+            def affecter(d):
+                ajouter(d, "affectations", "AF", {"chantier_id": cid, "membre_id": mid, "fonction": espaces(fonction)[:80], "date_debut": date.today()})
+                return ["affectations"]
+            modifier(affecter, action=f"Intervenant {mid} affecté au projet {cid}", permission="equipe.affecter")
+            flash("Affectation enregistrée.")
+    mine = af[af["membre_id"].isin(ext["id"])]
+    if not mine.empty:
+        st.markdown("**Retirer une affectation**")
+        mm = mine.set_index("id")
+        nm = ext.set_index("id")["nom"]
+        aid = st.selectbox("Affectation", list(mm.index), key=cle("af_retrait"),
+                           format_func=lambda i: f"{nm.get(mm.at[i, 'membre_id'], '?')} → {noms_projets.get(mm.at[i, 'chantier_id'], '?')} ({mm.at[i, 'fonction'] or 'sans fonction'})")
+        if st.checkbox("Confirmer le retrait de l'accès", key=cle("af_conf")) and st.button("Retirer l'accès", key=cle("af_del")):
+            modifier(lambda d: (supprimer(d, "affectations", aid), ["affectations"])[1], action=f"Affectation {aid} retirée", permission="equipe.affecter")
+            flash("Accès retiré.")
+
 
 # ---------------------------------------------------------------- CALENDRIER
-EVENEMENTS = {"Début de chantier": (BLEU, "🏗️"), "Fin prévue": (ROUGE, "🏁"), "Échéance de paiement": (AQUA, "💰"),
+EVENEMENTS = {"Début de projet": (BLEU, "🏗️"), "Fin prévue": (ROUGE, "🏁"), "Échéance de paiement": (AQUA, "💰"),
               "Tâche": (JAUNE, "✅"), "Relance client": (VIOLET, "📞")}
 
 
@@ -6643,7 +7214,7 @@ def evenements_calendrier(data: dict, du: pd.Timestamp, au: pd.Timestamp) -> pd.
     ch = data["chantiers"]
     for _, c in ch.iterrows():
         if du <= c["date_debut"] <= au:
-            ev.append((c["date_debut"], "Début de chantier", c["nom"], f"Responsable : {c['responsable']}"))
+            ev.append((c["date_debut"], "Début de projet", c["nom"], f"Responsable : {c['responsable']}"))
         if du <= c["date_fin_prevue"] <= au and c["avancement"] < 100:
             ev.append((c["date_fin_prevue"], "Fin prévue", c["nom"], f"Avancement {c['avancement']:.0f} %"))
     eo = echeances_ouvertes(data)
@@ -6667,7 +7238,7 @@ def evenements_calendrier(data: dict, du: pd.Timestamp, au: pd.Timestamp) -> pd.
 
 def page_calendrier() -> None:
     data = charger()
-    entete_page("Calendrier", "Jalons des chantiers, échéances, tâches et relances", data)
+    entete_page("Calendrier", "Jalons des projets, échéances, tâches et relances", data)
     auj = pd.Timestamp(date.today())
     mois_liste = list(pd.period_range(auj.to_period("M") - 6, auj.to_period("M") + 12, freq="M"))
     a, b = st.columns([1, 2])
@@ -6719,8 +7290,11 @@ def taille_lisible(octets: float) -> str:
 
 
 def page_documents() -> None:
+    if est_externe():
+        page_documents_externe()
+        return
     data = charger()
-    entete_page("Documents", "Plans, procès-verbaux, contrats et pièces des chantiers", data)
+    entete_page("Documents", "Plans, procès-verbaux, contrats et pièces des projets", data)
     doc, ch = data["documents"], data["chantiers"]
     noms_ch = ch.set_index("id")["nom"] if not ch.empty else pd.Series(dtype=str)
     k = st.columns(3)
@@ -6736,7 +7310,7 @@ def page_documents() -> None:
         f1, f2, f3 = st.columns(3)
         q = f1.text_input("Rechercher un titre", key="doc_q")
         cat = f2.multiselect("Catégorie", options_modalites(data, "categorie_doc"), key="doc_cat")
-        lien = f3.selectbox("Chantier", ["Tous"] + list(noms_ch.index), format_func=lambda i: "Tous" if i == "Tous" else f"{i} | {noms_ch[i]}", key="doc_ch")
+        lien = f3.selectbox("Projet", ["Tous"] + list(noms_ch.index), format_func=lambda i: "Tous" if i == "Tous" else f"{i} | {noms_ch[i]}", key="doc_ch")
         vue = doc
         if q.strip():
             vue = vue[vue["titre"].str.contains(q.strip(), case=False, regex=False)]
@@ -6744,8 +7318,9 @@ def page_documents() -> None:
             vue = vue[vue["categorie"].isin(cat)]
         if lien != "Tous":
             vue = vue[vue["chantier_id"] == lien]
-        vue = vue.assign(lieu=vue["chantier_id"].map(noms_ch).fillna("Cabinet"), poids=vue["taille"].map(taille_lisible), partage=vue["visible_client"].map({"oui": "Oui"}).fillna("")).sort_values("date", ascending=False)
-        tableau(vue, dates=("date",), id="N°", titre="Document", categorie="Catégorie", lieu="Chantier", date="Date", poids="Taille", auteur="Ajouté par", partage="Visible client")
+        vue = vue.assign(lieu=vue["chantier_id"].map(noms_ch).fillna("Cabinet"), poids=vue["taille"].map(taille_lisible), partage=vue["visible_client"].map({"oui": "Oui"}).fillna(""),
+                         partage_ext=vue["visible_externe"].map({"oui": "Oui"}).fillna("")).sort_values("date", ascending=False)
+        tableau(vue, dates=("date",), id="N°", titre="Document", categorie="Catégorie", lieu="Projet", date="Date", poids="Taille", auteur="Ajouté par", partage="Visible client", partage_ext="Visible intervenants externes")
         if not vue.empty:
             m = vue.set_index("id")
             did = st.selectbox("Ouvrir un document", list(m.index), format_func=lambda i: f"{i} | {m.at[i, 'titre']}", key="doc_sel")
@@ -6763,9 +7338,14 @@ def page_documents() -> None:
                 if a.button("🔒 Retirer l'accès client" if partage else "👁️ Partager avec le client", key=cle(f"doc_vis_{did}")):
                     modifier(lambda x: maj(x, "documents", did, {"visible_client": "non" if partage else "oui"}) or ["documents"],
                              action=f"Document {did} {'retiré du portail client' if partage else 'partagé avec le client'}")
-                    flash("Accès client retiré." if partage else "Document partagé avec le client du chantier.")
+                    flash("Accès client retiré." if partage else "Document partagé avec le client du projet.")
+                ext_ok = d["visible_externe"] == "oui"
+                if a.button("🔒 Retirer l'accès aux externes" if ext_ok else "🤝 Partager avec les intervenants externes du projet", key=cle(f"doc_ext_{did}")):
+                    modifier(lambda x: maj(x, "documents", did, {"visible_externe": "non" if ext_ok else "oui"}) or ["documents"],
+                             action=f"Document {did} {'retiré aux intervenants externes' if ext_ok else 'partagé avec les intervenants externes'}")
+                    flash("Accès retiré aux externes." if ext_ok else "Document partagé avec les intervenants externes affectés au projet.")
             else:
-                a.caption("Document général : non partageable avec un client.")
+                a.caption("Document général : non partageable avec un client ni un intervenant externe.")
             if b.checkbox("Confirmer la suppression", key=cle(f"doc_c_{did}")) and b.button("🗑️ Supprimer le document", key=cle(f"doc_del_{did}")):
                 modifier(lambda x: (supprimer(x, "documents", did), ["documents"])[1], action=f"Document {did} supprimé")
                 if chemin:
@@ -6778,8 +7358,8 @@ def page_documents() -> None:
             a, b, c = st.columns(3)
             titre = a.text_input("Titre (par défaut : nom du fichier)")
             ch_cat = champ_modalite(b, "Catégorie", "categorie_doc", data, key="doc", form=True)
-            lien = c.selectbox("Chantier", [""] + list(noms_ch.index), format_func=lambda i: "Général (cabinet)" if i == "" else f"{i} | {noms_ch[i]}")
-            visible = st.checkbox("Visible par le client de ce chantier (portail client)", help="Seuls les documents d'un chantier peuvent être partagés ; le client ne voit que ses propres chantiers.")
+            lien = c.selectbox("Projet", [""] + list(noms_ch.index), format_func=lambda i: "Général (cabinet)" if i == "" else f"{i} | {noms_ch[i]}")
+            visible = st.checkbox("Visible par le client de ce projet (portail client)", help="Seuls les documents d'un projet peuvent être partagés ; le client ne voit que ses propres projets.")
             if st.form_submit_button("Enregistrer le document", type="primary"):
                 if envoi is None:
                     st.error("Choisissez un fichier.")
@@ -6910,7 +7490,7 @@ def crud_chantier(data: dict, table: str, cid: str, *, titre: str, champs: list,
     if calc:
         vue = calc(vue)
     if vue.empty:
-        st.info(f"Aucun enregistrement dans « {titre} » pour ce chantier.")
+        st.info(f"Aucun enregistrement dans « {titre} » pour ce projet.")
     else:
         tableau(vue.sort_values(tri[0], ascending=tri[1]), montants=montants, dates=dates, pourcents=pourcents, **dict(colonnes))
     if not droit:
@@ -7011,7 +7591,7 @@ def gantt_phases(ph: pd.DataFrame) -> None:
     fig.update_layout(barmode="overlay")
     fig.update_yaxes(autorange="reversed")
     fig.update_xaxes(type="date")
-    graphique(fig, "Phases du chantier (barre pleine = avancement réel)", 110 + 34 * len(ph))
+    graphique(fig, "Phases du projet (barre pleine = avancement réel)", 110 + 34 * len(ph))
 
 
 def fiche_chantier_pdf(data: dict, cid: str) -> bytes:
@@ -7074,19 +7654,158 @@ def fiche_chantier_pdf(data: dict, cid: str) -> bytes:
     return bytes(pdf.output())
 
 
+def rapport_projet_pdf(data: dict, cid: str, jusqu_au: date) -> bytes:
+    """Rapport complet d'un projet depuis son commencement jusqu'à la date choisie (réservé au personnel autorisé)."""
+    exiger("projet.rapport")
+    ch = data["chantiers"]
+    ch = ch[ch["id"] == cid]
+    if ch.empty:
+        raise ValueError("Projet introuvable.")
+    c = ch.iloc[0]
+    fin = pd.Timestamp(jusqu_au)
+    if fin < c["date_debut"]:
+        raise ValueError("La date du rapport est antérieure au début du projet.")
+    d = lambda x: f"{x:%d/%m/%Y}" if pd.notna(x) else "-"
+    g = lambda t, col="date": data[t][(data[t]["chantier_id"] == cid) & (data[t][col].isna() | (data[t][col] <= fin))] if col else data[t][data[t]["chantier_id"] == cid]
+    devis = data["devis"][data["devis"]["id"] == c["devis_id"]]
+    dv = devis.iloc[0] if len(devis) else None
+    client = data["clients"][data["clients"]["id"] == dv["client_id"]] if dv is not None else data["clients"].iloc[0:0]
+    nature = c["nature"] or "Travaux"
+    pdf = RapportPDF(f"Rapport de projet {cid}")
+    pdf.add_page()
+    pdf.set_font("Helvetica", "B", 16)
+    pdf.cell(0, 9, lat(f"Rapport de projet - {c['nom']}"), new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font("Helvetica", "", 9)
+    pdf.cell(0, 5, lat(f"{cid}  |  {nature}  |  Du {d(c['date_debut'])} au {d(fin)}  |  Edite le {date.today():%d/%m/%Y}"), new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font("Helvetica", "I", 8)
+    pdf.cell(0, 5, lat(f"Etat du projet arrete au {d(fin)} : les evenements posterieurs a cette date ne figurent pas dans ce rapport."), new_x="LMARGIN", new_y="NEXT")
+
+    pdf.titre_section("1. Identification")
+    pdf.table(["Rubrique", "Valeur"], [
+        ["Projet", f"{c['nom']} ({cid})"], ["Nature", "Etudes" if nature == "Études" else "Travaux"],
+        ["Client", client.iloc[0]["nom"] if len(client) else "-"], ["Localisation", c["localisation"] or "-"],
+        ["Responsable", c["responsable"] or "-"], ["Debut", d(c["date_debut"])], ["Fin prevue (planning)", d(c["date_fin_prevue"])],
+        ["Fin reelle", d(c["date_fin_reelle"]) if pd.notna(c["date_fin_reelle"]) and c["date_fin_reelle"] <= fin else "-"]], [50, 140], "LL")
+
+    av_hist = data["avancements"][(data["avancements"]["chantier_id"] == cid) & (data["avancements"]["date"] <= fin)].sort_values("date")
+    avancement = float(av_hist.iloc[-1]["avancement"]) if len(av_hist) else 0.0
+    duree = max((c["date_fin_prevue"] - c["date_debut"]).days, 1)
+    theorique = min(max((fin - c["date_debut"]).days / duree * 100, 0), 100)
+    contrats_av = data["avenants"][(data["avenants"]["chantier_id"] == cid) & (data["avenants"]["statut"] == "Signé") & (data["avenants"]["date"] <= fin)]
+    paiements = data["paiements"][(data["paiements"]["devis_id"] == c["devis_id"]) & (data["paiements"]["date_paiement"] <= fin)]
+    factures = data["factures"][(data["factures"]["devis_id"] == c["devis_id"]) & (data["factures"]["statut"] != "Annulée") & (data["factures"]["date_emission"] <= fin)]
+    dep = data["depenses"][(data["depenses"]["chantier_id"] == cid) & (data["depenses"]["statut"] != "Annulée") & (data["depenses"]["date"] <= fin)]
+    prix_ht = float(dv["prix_ht"]) if dv is not None else 0.0
+    encaisse, charges = float(paiements["montant"].sum()), float(dep["montant"].sum())
+    pdf.titre_section("2. Indicateurs a la date du rapport")
+    pdf.cartes([("Avancement reel", f"{avancement:.0f} %"), ("Avancement attendu", f"{theorique:.0f} %"), ("Ecart", f"{avancement - theorique:+.0f} pts"),
+                ("Contrat HT revise", fcfa(prix_ht + float(contrats_av["montant"].sum()))), ("Encaisse", fcfa(encaisse)), ("Depenses", fcfa(charges))])
+
+    pdf.titre_section("3. Contrat, honoraires et conditions de paiement")
+    if dv is not None:
+        pdf.table(["Rubrique", "Valeur"], [
+            ["Devis", f"{dv['id']} du {d(dv['date_devis'])} ({dv['statut'] if dv['statut'] != 'Validé' or pd.isna(dv['date_decision']) or dv['date_decision'] <= fin else 'En attente'})"], ["Objet", dv["objet"]],
+            ["Prix HT", fcfa(dv["prix_ht"])], ["TVA", f"{dv['tva_pct']:g} %" if dv["tva_pct"] > 0 else "Non assujetti"], ["Prix TTC / net", fcfa(dv["prix_ttc"])],
+            ["Conditions de paiement", (dv["conditions_paiement"] or "-") if pd.isna(dv["conditions_date"]) or dv["conditions_date"] <= fin else "-"],
+            ["Accord conclu le", d(dv["conditions_date"]) if pd.notna(dv["conditions_date"]) and dv["conditions_date"] <= fin else "-"]], [50, 140], "LL")
+        hn = honoraires_devis(data, dv["id"])
+        if len(hn):
+            pdf.ln(2)
+            pdf.table(["Prestation", "Precision", "Montant (cout)", "Debours"],
+                      [[r["prestation"], r["libelle"], fcfa(r["montant"]), "Oui" if r["debours"] == "oui" else "Non"] for _, r in hn.iterrows()], [70, 55, 40, 25], "LLRL")
+    av = data["avenants"][(data["avenants"]["chantier_id"] == cid) & (data["avenants"]["date"] <= fin)].sort_values("numero")
+    pdf.titre_section("4. Avenants")
+    pdf.table(["N°", "Date", "Objet", "Montant", "Delai (j)"],
+              [[f"{r['numero']:.0f}", d(r["date"]), r["objet"], fcfa(r["montant"]), f"{r['delai_jours']:+.0f}"] for _, r in av.iterrows()], [14, 26, 84, 40, 26], "LLLRR")
+
+    pdf.titre_section("5. Avancement : historique")
+    pdf.table(["Date", "Avancement"], [[d(r["date"]), f"{r['avancement']:.0f} %"] for _, r in av_hist.iterrows()], [40, 40], "LR")
+    ph = data["phases"][(data["phases"]["chantier_id"] == cid) & (data["phases"]["date_debut"] <= fin)].sort_values("ordre")
+    pdf.titre_section("6. Phases demarrees a la date du rapport")
+    fini = lambda r: pd.notna(r["date_fin_reelle"]) and r["date_fin_reelle"] <= fin
+    pdf.table(["Phase", "Debut", "Fin prevue", "Fin reelle", "Etat a la date"],
+              [[r["phase"], d(r["date_debut"]), d(r["date_fin_prevue"]), d(r["date_fin_reelle"]) if fini(r) else "-",
+                "Terminee" if fini(r) else "En cours"] for _, r in ph.iterrows()], [60, 28, 30, 30, 42], "LLLLL")
+    jl = data["jalons"][(data["jalons"]["chantier_id"] == cid) & (data["jalons"]["date_prevue"] <= fin)].sort_values("date_prevue")
+    pdf.titre_section("7. Jalons prevus jusqu'a la date")
+    pdf.table(["Jalon", "Prevu le", "Atteint le", "Etat"],
+              [[r["libelle"], d(r["date_prevue"]), d(r["date_reelle"]) if pd.notna(r["date_reelle"]) and r["date_reelle"] <= fin else "-",
+                "Atteint" if pd.notna(r["date_reelle"]) and r["date_reelle"] <= fin else "En retard"] for _, r in jl.iterrows()], [90, 30, 30, 40], "LLLL")
+
+    pdf.titre_section("8. Finances a la date du rapport")
+    ech = data["echeances"][(data["echeances"]["devis_id"] == c["devis_id"]) & (data["echeances"]["date_echeance"] <= fin)].sort_values("date_echeance")
+    pdf.table(["Echeance (echue a la date)", "Prevue le", "Montant"], [[r["libelle"], d(r["date_echeance"]), fcfa(r["montant"])] for _, r in ech.iterrows()], [80, 40, 50], "LLR")
+    pdf.ln(2)
+    pdf.table(["Facture", "Type", "Emise le", "Montant TTC"], [[r["numero"], r["type"], d(r["date_emission"]), fcfa(r["montant_ttc"])] for _, r in factures.sort_values("date_emission").iterrows()], [40, 50, 30, 50], "LLLR")
+    pdf.ln(2)
+    pdf.table(["Paiement recu", "Mode", "Reference", "Montant"], [[d(r["date_paiement"]), r["mode"], r["reference"], fcfa(r["montant"])] for _, r in paiements.sort_values("date_paiement").iterrows()], [30, 40, 60, 40], "LLLR")
+    if len(dep):
+        pdf.ln(2)
+        par_cat = dep.groupby("categorie")["montant"].sum().sort_values(ascending=False)
+        pdf.table(["Depenses par categorie", "Montant"], [[k, fcfa(v)] for k, v in par_cat.items()], [100, 50], "LR")
+    pdf.ln(2)
+    pdf.table(["Synthese", "Montant"], [["Encaisse", fcfa(encaisse)], ["Facture (TTC)", fcfa(factures["montant_ttc"].sum())],
+                                         ["Depenses constatees", fcfa(charges)], ["Resultat de tresorerie a la date", fcfa(encaisse - charges)]], [100, 50], "LR")
+    sit = data["situations"][(data["situations"]["chantier_id"] == cid) & (data["situations"]["date"] <= fin)].sort_values("numero")
+    if nature != "Études":
+        pdf.titre_section("9. Situations de travaux")
+        pdf.table(["N°", "Date", "Libelle", "Executes", "Valides"],
+                  [[f"{r['numero']:.0f}", d(r["date"]), r["libelle"], fcfa(r["montant_travaux"]), fcfa(r["montant_valide"])] for _, r in sit.iterrows()], [14, 26, 62, 44, 44], "LLLRR")
+    cmd = data["commandes"][(data["commandes"]["chantier_id"] == cid) & (data["commandes"]["date"] <= fin) & (data["commandes"]["statut"] != "Annulée")]
+    lg = data["lignes_commande"]
+    tot_cmd = {i: float((lg[lg["commande_id"] == i]["quantite"] * lg[lg["commande_id"] == i]["prix_unitaire"]).sum()) for i in cmd["id"]}
+    fr = data["fournisseurs"].set_index("id")["nom"]
+    pdf.titre_section("10. Achats")
+    pdf.table(["N°", "Date", "Fournisseur", "Montant"], [[r["numero"], d(r["date"]), fr.get(r["fournisseur_id"], "?"), fcfa(tot_cmd[r["id"]])] for _, r in cmd.iterrows()], [30, 30, 80, 50], "LLLR")
+
+    os_ = data["ordres_service"][(data["ordres_service"]["chantier_id"] == cid) & (data["ordres_service"]["date"] <= fin)].sort_values("date")
+    pdf.titre_section("11. Ordres de service")
+    pdf.table(["N°", "Date", "Objet", "Emis par"], [[r["numero"], d(r["date"]), r["objet"], r["emis_par"]] for _, r in os_.iterrows()], [24, 26, 100, 40], "LLLL")
+    rk = data["risques"][(data["risques"]["chantier_id"] == cid) & (data["risques"]["date"] <= fin)]
+    rk = rk.assign(score=rk["probabilite"] * rk["impact"]).sort_values("score", ascending=False)
+    pdf.titre_section("12. Risques identifies")
+    pdf.table(["Risque", "Identifie le", "Categorie", "Score", "Niveau"], [[r["description"], d(r["date"]), r["categorie"], f"{r['score']:.0f}", niveau_risque(r["score"])] for _, r in rk.iterrows()], [70, 26, 34, 18, 42], "LLLRL")
+    rc = data["receptions"][(data["receptions"]["chantier_id"] == cid) & (data["receptions"]["date_prevue"] <= fin)].sort_values("date_prevue")
+    pdf.titre_section("13. Reception")
+    pdf.table(["Type", "Prevue le", "Realisee le", "Etat a la date"], [[r["type"], d(r["date_prevue"]), d(r["date_reelle"]) if pd.notna(r["date_reelle"]) and r["date_reelle"] <= fin else "-",
+                                                                           "Realisee" if pd.notna(r["date_reelle"]) and r["date_reelle"] <= fin else "Non realisee"] for _, r in rc.iterrows()], [60, 34, 34, 62], "LLLL")
+    jr = data["journal_chantier"][(data["journal_chantier"]["chantier_id"] == cid) & (data["journal_chantier"]["date"] <= fin)].sort_values("date")
+    pdf.titre_section("14. Journal de chantier")
+    pdf.table(["Date", "Meteo", "Effectif", "Travaux"], [[d(r["date"]), r["meteo"], f"{r['effectif']:.0f}", r["travaux"]] for _, r in jr.iterrows()], [24, 26, 20, 120], "LLRL")
+
+    eq = data["equipe"].set_index("id")
+    af = data["affectations"][(data["affectations"]["chantier_id"] == cid) & (data["affectations"]["date_debut"].isna() | (data["affectations"]["date_debut"] <= fin))]
+    pdf.titre_section("15. Equipe et intervenants")
+    lignes_eq = [["Responsable", c["responsable"] or "-", "Cabinet", ""]]
+    for _, r in af.iterrows():
+        m = eq.loc[r["membre_id"]] if r["membre_id"] in eq.index else None
+        lignes_eq.append([r["fonction"] or "Intervenant", m["nom"] if m is not None else "?", (m["organisation"] or "Externe") if m is not None and m["type"] == "Externe" else "Cabinet", d(r["date_debut"])])
+    pdf.table(["Fonction", "Nom", "Organisation", "Depuis le"], lignes_eq, [45, 55, 60, 30], "LLLL")
+    tk = data["taches"][(data["taches"]["chantier_id"] == cid) & (data["taches"]["date_creation"].isna() | (data["taches"]["date_creation"] <= fin))].sort_values("date_echeance")
+    pdf.titre_section("16. Taches")
+    pdf.table(["Tache", "Responsable", "Creee le", "Echeance"], [[r["titre"], r["responsable"], d(r["date_creation"]), d(r["date_echeance"])] for _, r in tk.iterrows()], [80, 45, 32, 33], "LLLL")
+    doc = data["documents"][(data["documents"]["chantier_id"] == cid) & (data["documents"]["date"] <= fin)].sort_values("date")
+    pdf.titre_section("17. Documents du projet")
+    pdf.table(["Date", "Titre", "Categorie"], [[d(r["date"]), r["titre"], r["categorie"]] for _, r in doc.iterrows()], [28, 110, 52], "LLL")
+    return bytes(pdf.output())
+
+
 PHASES_TYPE = ["Installation de chantier", "Terrassement", "Fondations", "Élévation", "Toiture", "Second œuvre", "Finitions",
                "Aménagements extérieurs", "Réception"]
 
 
 def page_fiche_chantier() -> None:
+    if est_externe():
+        page_fiche_projet_externe()
+        return
     data = charger()
-    entete_page("Fiche chantier", "Suivi technique, financier et administratif de chaque chantier", data)
+    entete_page("Fiche projet", "Suivi des études et des chantiers : technique, financier et administratif", data)
     ch = suivi_chantiers(data)
     if ch.empty:
-        st.info("Un chantier est créé automatiquement quand un devis est validé.")
+        st.info("Un projet est créé automatiquement quand un devis est validé.")
         return
     noms = ch.set_index("id")["nom"]
-    cid = st.selectbox("Chantier", list(noms.index), format_func=lambda i: f"{i} | {noms[i]}", key="fiche_ch")
+    cid = st.selectbox("Projet", list(noms.index), format_func=lambda i: f"{i} | {noms[i]}", key="fiche_ch")
     c = ch[ch["id"] == cid].iloc[0]
     dv = data["devis"].set_index("id")
     prix_ht = float(dv["prix_ht"].get(c["devis_id"], 0))
@@ -7100,9 +7819,20 @@ def page_fiche_chantier() -> None:
     auj = pd.Timestamp(date.today())
 
     x, y = st.columns([4, 1.3], vertical_alignment="bottom")
-    x.caption(f"{c['localisation'] or 'Lieu non renseigné'} · Responsable : {c['responsable'] or '-'} · Début {c['date_debut']:%d/%m/%Y} · Fin contractuelle {pf['contractuelle']:%d/%m/%Y}")
+    x.caption(f"{'Études' if c['nature'] == 'Études' else 'Chantier'} · {c['localisation'] or 'Lieu non renseigné'} · Responsable : {c['responsable'] or '-'} · Début {c['date_debut']:%d/%m/%Y} · Fin contractuelle {pf['contractuelle']:%d/%m/%Y}")
     y.download_button("📄 Fiche de suivi (PDF)", fiche_chantier_pdf(data, cid), f"fiche_{cid}.pdf", "application/pdf", key=f"dl_fiche_{cid}", **PLEINE_LARGEUR)
 
+    if autorise("projet.rapport"):
+        with st.expander("📑 Rapport complet du projet (du début à une date choisie)"):
+            r1, r2 = st.columns([1, 2], vertical_alignment="bottom")
+            jusqu = r1.date_input("Rapport arrêté au", max(date.today(), c["date_debut"].date()),
+                                  min_value=c["date_debut"].date(), max_value=max(date.today(), c["date_debut"].date()), key=cle(f"rap_date_{cid}"), format="DD/MM/YYYY")
+            try:
+                r2.download_button("Télécharger le rapport (PDF)", rapport_projet_pdf(data, cid, jusqu), f"rapport_{cid}_{jusqu:%Y%m%d}.pdf", "application/pdf",
+                                   key=cle(f"rap_dl_{cid}"), type="primary")
+            except ValueError as e:
+                r2.error(str(e))
+    phases_dispo = PHASES_ETUDE if c["nature"] == "Études" else PHASES_TYPE
     tabs = st.tabs(["Synthèse", "Phases", "Jalons", "Journal", "Situations", "Ordres de service", "Avenants", "Risques", "Photos datées", "Réception"])
 
     with tabs[0]:
@@ -7139,7 +7869,7 @@ def page_fiche_chantier() -> None:
         with k[3]:
             carte_kpi("⚠️", ROUGE if crit else AQUA, "Risques critiques ouverts", str(crit), f'<span class="kpi-sous">{int((rk["statut"] == "Ouvert").sum())} risque(s) ouvert(s)</span>')
         gantt_phases(g("phases"))
-        st.markdown("**Historique du chantier**")
+        st.markdown("**Historique du projet**")
         domaines = st.pills("Domaine", ["Technique", "Financier", "Administratif"], selection_mode="multi", key=f"hist_dom_{cid}")
         h = historique_chantier(data, cid)
         if domaines:
@@ -7158,21 +7888,21 @@ def page_fiche_chantier() -> None:
                 return "La fin réelle ne peut pas précéder le début."
             ph = data["phases"]
             if ((ph["chantier_id"] == cid) & (ph["phase"] == p["phase"]) & (ph["id"] != ident)).any():
-                return f"La phase « {p['phase']} » existe déjà pour ce chantier."
+                return f"La phase « {p['phase']} » existe déjà pour ce projet."
             return ""
         crud_chantier(data, "phases", cid, titre="Phases", prefixe="PH", libelle="phase", tri=("ordre", True), valider=v_phase,
-                      champs=[{"col": "phase", "label": "Phase", "kind": "select", "options": PHASES_TYPE},
+                      champs=[{"col": "phase", "label": "Phase", "kind": "select", "options": phases_dispo},
                               {"col": "avancement", "label": "Avancement (%)", "kind": "int", "min": 0, "max": 100},
                               {"col": "date_debut", "label": "Début prévu", "kind": "date", "requis": True},
                               {"col": "date_fin_prevue", "label": "Fin prévue", "kind": "date", "requis": True},
                               {"col": "date_fin_reelle", "label": "Fin réelle", "kind": "date"}],
-                      auto=lambda p: {"ordre": PHASES_TYPE.index(p["phase"]) + 1 if p["phase"] in PHASES_TYPE else 99,
+                      auto=lambda p: {"ordre": phases_dispo.index(p["phase"]) + 1 if p["phase"] in phases_dispo else 99,
                                       "statut": "Terminée" if p["avancement"] >= 100 else ("À venir" if p["avancement"] <= 0 else "En cours")},
                       colonnes=[("phase", "Phase"), ("date_debut", "Début"), ("date_fin_prevue", "Fin prévue"), ("date_fin_reelle", "Fin réelle"),
                                 ("avancement", "Avancement"), ("statut", "Statut")], dates=("date_debut", "date_fin_prevue", "date_fin_reelle"), pourcents=("avancement",))
 
     with tabs[2]:
-        st.caption("Étapes importantes du chantier. Renseignez la date réelle quand le jalon est atteint ; un jalon dépassé non atteint passe « En retard ».")
+        st.caption("Étapes importantes du projet. Renseignez la date réelle quand le jalon est atteint ; un jalon dépassé non atteint passe « En retard ».")
 
         def calc_j(v):
             return v.assign(etat=v.apply(etat_jalon, axis=1)) if len(v) else v.assign(etat=[])
@@ -7249,7 +7979,7 @@ def page_fiche_chantier() -> None:
                       colonnes=[("numero", "N°"), ("date", "Date"), ("objet", "Objet"), ("emis_par", "Émis par"), ("statut", "Statut")])
 
     with tabs[6]:
-        st.caption("Modifications du contrat : seuls les avenants « Signé » modifient le montant et le délai du chantier.")
+        st.caption("Modifications du contrat : seuls les avenants « Signé » modifient le montant et le délai du projet.")
         suivant = int(g("avenants")["numero"].max()) + 1 if len(g("avenants")) else 1
 
         def v_av(p, ident):
@@ -7290,7 +8020,7 @@ def page_fiche_chantier() -> None:
     with tabs[8]:
         photos = g("photos").sort_values("date")
         if photos.empty:
-            st.info("Aucune photo pour ce chantier. Ajoutez-en depuis la page « Chantiers » (caméra ou fichier) : elles apparaîtront ici classées par date.")
+            st.info("Aucune photo pour ce projet. Ajoutez-en depuis la page « Projets » (caméra ou fichier) : elles apparaîtront ici classées par date.")
         else:
             dates_photos = sorted({d_ for d_ in photos["date"].dropna().dt.date}, reverse=True)
             if len(dates_photos) >= 2:
@@ -7373,7 +8103,7 @@ def recommandations(data: dict) -> list[dict]:
     if not rent.empty:
         risque = rent[(rent["etat"] != "Terminé") & ((rent["depenses"] > rent["budget"]) | (rent["conso"] > rent["avancement"] + 15)) & (rent["budget"] > 0)]
         if len(risque):
-            r("critique", f"{len(risque)} chantier(s) présentent un risque de dépassement budgétaire", ", ".join(risque["nom"].head(2)) + ("…" if len(risque) > 2 else ""), "budget", "Vérifier les dépenses")
+            r("critique", f"{len(risque)} projet(s) présentent un risque de dépassement budgétaire", ", ".join(risque["nom"].head(2)) + ("…" if len(risque) > 2 else ""), "budget", "Vérifier les dépenses")
     for _, c in ch[ch["etat"] != "Terminé"].iterrows():
         _, dl = delai_avenants_signes(data, c["id"])
         pf = prevision_fin(c, dl)
@@ -7399,11 +8129,11 @@ def recommandations(data: dict) -> list[dict]:
     jl = data["jalons"]
     retard = jl[jl["date_reelle"].isna() & (jl["date_prevue"] < auj)]
     if len(retard):
-        r("attention", f"{len(retard)} jalon(s) de chantier en retard", ", ".join(retard["libelle"].head(2)), "fiche_chantier", "Voir les jalons")
+        r("attention", f"{len(retard)} jalon(s) de projet en retard", ", ".join(retard["libelle"].head(2)), "fiche_chantier", "Voir les jalons")
     rk = data["risques"]
     crit = rk[(rk["statut"] == "Ouvert") & (rk["probabilite"] * rk["impact"] >= 15)]
     if len(crit):
-        r("critique", f"{len(crit)} risque(s) de chantier critique(s) ouvert(s)", ", ".join(crit["description"].head(2)), "fiche_chantier", "Traiter les risques")
+        r("critique", f"{len(crit)} risque(s) de projet critique(s) ouvert(s)", ", ".join(crit["description"].head(2)), "fiche_chantier", "Traiter les risques")
     sit = data["situations"]
     a_valider = sit[sit["statut"] == "Soumise"]
     if len(a_valider):
@@ -7465,7 +8195,7 @@ def pilotage_strategique(data: dict, p: dict) -> None:
                   ("💸", JAUNE, "Dépenses totales", dep_p, "toutes catégories"),
                   ("🧮", AQUA if encaisse - dep_p >= 0 else ROUGE, "Résultat de trésorerie", encaisse - dep_p, "encaissé moins dépensé"),
                   ("📈", VIOLET, "Marge prévisionnelle", marge_prev, f"{marge_prev / signes['prix_ht'].sum() * 100:.1f} % du CA".replace(".", ",") if signes["prix_ht"].sum() else ""),
-                  ("✅", CYAN, "Marge réalisée", marge_reelle, f"{len(termines)} chantier(s) terminé(s)")]
+                  ("✅", CYAN, "Marge réalisée", marge_reelle, f"{len(termines)} projet(s) terminé(s)")]
         for ligne in (lignes[:4], lignes[4:]):
             cols = st.columns(4)
             for col, (ico, coul, titre, val, sous) in zip(cols, ligne):
@@ -7501,9 +8231,9 @@ def pilotage_strategique(data: dict, p: dict) -> None:
         tk = data["taches"]
         tard = tk[(tk["statut"] != "Terminé") & tk["date_echeance"].notna() & (tk["date_echeance"] < auj)]
         depasse = rent[(rent["etat"] != "Terminé") & (rent["budget"] > 0) & (rent["depenses"] > rent["budget"])] if not rent.empty else rent
-        vals = [("🏗️", BLEU, "Chantiers en cours", str(len(actifs)), ""), ("🏁", AQUA, "Chantiers terminés", str(len(termines_p)), "sur la période"),
-                ("🚨", ROUGE, "Chantiers en retard", str(int((ch["etat"] == "En retard").sum()) if not ch.empty else 0), "à ce jour"),
-                ("⚠️", JAUNE, "Chantiers à risque", str(int((ch["etat"] == "À risque").sum()) if not ch.empty else 0), "avancement en retard sur le calendrier"),
+        vals = [("🏗️", BLEU, "Projets en cours", str(len(actifs)), ""), ("🏁", AQUA, "Projets terminés", str(len(termines_p)), "sur la période"),
+                ("🚨", ROUGE, "Projets en retard", str(int((ch["etat"] == "En retard").sum()) if not ch.empty else 0), "à ce jour"),
+                ("⚠️", JAUNE, "Projets à risque", str(int((ch["etat"] == "À risque").sum()) if not ch.empty else 0), "avancement en retard sur le calendrier"),
                 ("⏰", "#f97316", "Tâches en retard", str(len(tard)), "échéance dépassée"),
                 ("💥", ROUGE, "Dépassements budgétaires", str(len(depasse)), "dépenses > coût de revient prévu")]
         for ligne in (vals[:3], vals[3:]):
@@ -7524,11 +8254,11 @@ def pilotage_strategique(data: dict, p: dict) -> None:
             jl = data["jalons"]
             suivants = jl[jl["date_reelle"].isna()].sort_values("date_prevue").head(8)
             if suivants.empty:
-                st.info("Aucun jalon à venir. Ajoutez-en dans « Fiche chantier ».")
+                st.info("Aucun jalon à venir. Ajoutez-en dans « Fiche projet ».")
             else:
                 noms = data["chantiers"].set_index("id")["nom"]
                 vue = suivants.assign(chantier=suivants["chantier_id"].map(noms), etat=suivants.apply(etat_jalon, axis=1))
-                tableau(vue, dates=("date_prevue",), chantier="Chantier", libelle="Jalon", date_prevue="Prévu le", etat="État")
+                tableau(vue, dates=("date_prevue",), chantier="Projet", libelle="Jalon", date_prevue="Prévu le", etat="État")
 
     with t4:
         bloc_recommandations(data, limite=12)
@@ -8309,7 +9039,7 @@ def proprietaire(d: dict, cid: str) -> bool:
     return bool(me) and me["id"] == cid
 
 
-COLS_DEVIS_CLIENT = ["id", "client_id", "date_devis", "objet", "type_projet", "tva_pct", "prix_ht", "prix_ttc", "statut", "date_decision"]
+COLS_DEVIS_CLIENT = ["id", "client_id", "date_devis", "objet", "type_projet", "tva_pct", "prix_ht", "prix_ttc", "statut", "date_decision", "nature", "conditions_paiement"]
 
 
 def perimetre_client(data: dict, cid: str) -> dict:
@@ -8326,6 +9056,11 @@ def perimetre_client(data: dict, cid: str) -> dict:
     dv = data["devis"][data["devis"]["client_id"] == cid][COLS_DEVIS_CLIENT].copy()
     ids = set(dv["id"])
     out["devis"] = dv
+    # lignes d'honoraires au prix client (jamais le coût interne)
+    out["lignes_honoraires"] = {}
+    for _, dvf in data["devis"][data["devis"]["id"].isin(ids)].iterrows():
+        if nature_du_devis(dvf) == "Études":
+            out["lignes_honoraires"][dvf["id"]] = lignes_client_honoraires(honoraires_devis(data, dvf["id"]), dvf)
     ch = data["chantiers"][data["chantiers"]["devis_id"].isin(ids)][["id", "devis_id", "nom", "localisation", "responsable", "date_debut", "date_fin_prevue", "date_fin_reelle", "avancement"]].copy()
     cids = set(ch["id"])
     out["chantiers"] = ch
@@ -8364,7 +9099,7 @@ def evenements_client(p: dict) -> pd.DataFrame:
     ev = []
     noms = p["chantiers"].set_index("id")["nom"] if len(p["chantiers"]) else pd.Series(dtype=str)
     for _, a in p["avancements"].iterrows():
-        ev.append((a["date"], "🏗️", f"Avancement de « {noms.get(a['chantier_id'], 'votre chantier')} » : {a['avancement']:.0f} %"))
+        ev.append((a["date"], "🏗️", f"Avancement de « {noms.get(a['chantier_id'], 'votre projet')} » : {a['avancement']:.0f} %"))
     for _, f in p["factures"].iterrows():
         ev.append((f["date_emission"], "🧾", f"Nouvelle facture {f['numero']} de {fcfa(f['montant_ttc'])} (à payer avant le {f['date_echeance']:%d/%m/%Y})"))
     for _, x in p["paiements"].iterrows():
@@ -8503,7 +9238,7 @@ def page_portail() -> None:
             did = st.selectbox("Devis", list(md_dev.index), key=cle("portail_dev"), format_func=lambda i: f"{i} | {md_dev.at[i, 'objet']} | {fcfa(md_dev.at[i, 'prix_ttc'])} | {md_dev.at[i, 'statut']}")
             row = md_dev.loc[did].copy()
             row["id"] = did
-            st.download_button("Télécharger le devis (PDF)", pdf_devis(row, pd.Series(p["client"])), f"{did}.pdf", "application/pdf", key=cle(f"portail_pdf_{did}"))
+            st.download_button("Télécharger le devis (PDF)", pdf_devis(row, pd.Series(p["client"]), p["lignes_honoraires"].get(did)), f"{did}.pdf", "application/pdf", key=cle(f"portail_pdf_{did}"))
             dec = p["decisions"][(p["decisions"]["devis_id"] == did)]
             if row["statut"] == "En attente":
                 if len(dec[dec["statut"] == "À traiter"]):
@@ -8564,7 +9299,7 @@ def page_portail() -> None:
 
     with t_av:
         if p["chantiers"].empty:
-            st.caption("Votre chantier apparaîtra ici dès le démarrage des travaux.")
+            st.caption("Votre projet apparaîtra ici dès le démarrage des travaux.")
         for _, ch in p["chantiers"].iterrows():
             with st.container(border=True):
                 st.markdown(f"**{html.escape(ch['nom'])}**" + (f" · {html.escape(ch['localisation'])}" if ch["localisation"] else ""))
@@ -8879,16 +9614,16 @@ def main() -> None:
         "Commercial": [(page_clients, "Clients (CRM)", ":material/groups:", "clients"),
                        (page_devis, "Devis et contrats", ":material/description:", "devis"),
                        (page_marketing, "Marketing", ":material/campaign:", "marketing")],
-        "Production": [(page_chantiers, "Chantiers", ":material/construction:", "chantiers"),
-                       (page_fiche_chantier, "Fiche chantier", ":material/assignment:", "fiche_chantier"),
+        "Production": [(page_chantiers, "Projets", ":material/construction:", "chantiers"),
+                       (page_fiche_chantier, "Fiche projet", ":material/assignment:", "fiche_chantier"),
                        (page_taches, "Tâches", ":material/checklist:", "taches"),
                        (page_documents, "Documents", ":material/folder:", "documents"),
                        (page_equipe, "Équipe", ":material/group:", "equipe")],
         "Achats": [(page_achats, "Achats", ":material/shopping_cart:", "achats"),
                    (page_fournisseurs, "Fournisseurs", ":material/local_shipping:", "fournisseurs")],
-        "Finance": [(page_factures, "Facturation", ":material/receipt_long:", "factures"),
+        "États financiers": [(page_factures, "Facturation", ":material/receipt_long:", "factures"),
                     (page_paiements, "Paiements", ":material/payments:", "paiements"),
-                    (page_finance, "Finance", ":material/account_balance:", "finance"),
+                    (page_finance, "États financiers", ":material/account_balance:", "finance"),
                     (page_budget, "Budget", ":material/paid:", "budget")],
         "Analyse": [(page_prevision, "Prévisions", ":material/insights:", "prevision"),
                     (page_reporting, "Rapports", ":material/summarize:", "reporting")],

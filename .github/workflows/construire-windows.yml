@@ -1,0 +1,41 @@
+name: Construire l'installateur Windows
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Installer les dependances
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+      - name: Construire l'application
+        shell: cmd
+        run: >
+          pyinstaller --noconfirm --clean --name PILOT-CABINET --icon icone.ico --console
+          --add-data "app.py;." --collect-all streamlit --collect-all plotly --collect-all altair --collect-all fpdf --collect-all gspread
+          --collect-submodules google --copy-metadata streamlit --copy-metadata fpdf2 --copy-metadata gspread
+          --hidden-import openpyxl --hidden-import PIL lanceur.py
+      - name: Tester le demarrage
+        shell: pwsh
+        run: |
+          $env:PILOT_SANS_NAVIGATEUR="1"
+          $p = Start-Process -FilePath "dist\PILOT-CABINET\PILOT-CABINET.exe" -PassThru
+          $ok = $false
+          foreach ($i in 1..60) { Start-Sleep 2; try { if ((Invoke-WebRequest "http://127.0.0.1:8501/_stcore/health" -UseBasicParsing).StatusCode -eq 200) { $ok = $true; break } } catch {} }
+          Stop-Process -Id $p.Id -Force
+          if (-not $ok) { throw "Le serveur n'a pas demarre" }
+      - name: Installateur
+        run: |
+          choco install innosetup -y --no-progress
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installateur.iss
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PILOT-CABINET-Installateur
+          path: sortie/PILOT-CABINET-Installateur.exe
